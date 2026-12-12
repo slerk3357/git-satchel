@@ -1,0 +1,430 @@
+#!/usr/bin/env bash
+# stash-sync 共通ライブラリ (Windows の Git Bash / Linux 共通)
+#
+# 用語 (Gemini との会話で決めたもの):
+#   スタッシュ本体コミット     : refs/stash の各エントリ (W コミット。^2 が index, ^3 が untracked)
+#   スタッシュチェーンコミット : ^1 が 1 つ前のチェーン, ^2 がスタッシュ本体のラッパー
+#                                (git stash export と同じ形式。空ツリー・"git stash: " 接頭辞)
+#   manage-stash ブランチ     : stash.gitconfig と stashes.bundle だけを持つ孤児ブランチ
+
+set -euo pipefail
+
+SS_LOG_PREFIX="[stash-sync]"
+log()  { printf '%s %s\n' "$SS_LOG_PREFIX" "$*"; }
+warn() { printf '%s 警告: %s\n' "$SS_LOG_PREFIX" "$*" >&2; }
+die()  { printf '%s エラー: %s\n' "$SS_LOG_PREFIX" "$*" >&2; exit 1; }
+
+git rev-parse --git-dir >/dev/null 2>&1 || die "git リポジトリの中で実行してください"
+
+# ---- 設定 (リポジトリごとに git config で変更可) ---------------------------------
+SS_BRANCH=$(git config --get stashsync.branch || echo manage-stash)
+SS_REMOTE=$(git config --get stashsync.remote || echo origin)
+# スタッシュの bundle からベースとして除外する範囲:
+#   remotes (既定): リモート追跡ブランチにあるコミットだけ除外 (未プッシュのコミットの上のスタッシュも丸ごと届く)
+#   all           : 手元のどこかの ref にあるコミットはすべて除外 (bundle は小さいが、受け取る側に同じコミットが必要)
+SS_BASE_EXCLUDE=$(git config --get stashsync.baseExclude || echo remotes)
+
+SS_LIST_FILE=stash.gitconfig
+SS_BUNDLE_FILE=stashes.bundle
+SS_REF_NS=refs/stash-sync
+SS_EXPORT_REF=$SS_REF_NS/export-stashes      # 再構成したスタッシュチェーンの先端 (GC 保護も兼ねる)
+SS_PREV_REF=$SS_REF_NS/previous-stashes      # 直前のローカルスタッシュ一覧のチェーン (上書き前の保険)
+SS_REMOTE_REF=$SS_REF_NS/remote              # リモートの manage-stash
+SS_IMPORT_REF=$SS_REF_NS/imported            # bundle から取り込んだチェーン
+SS_SNAPSHOT_REF=$SS_REF_NS/snapshot          # この環境の状態のスナップショット (git backup で更新)
+SS_RESTORED_NS=refs/remotes/stash-sync       # 他の環境から復元したブランチ (git stash-sync-restore)
+
+# スナップショット用の固定の作者・日時 (状態が同じなら同じコミット ID になり、無駄なコミットが増えない)
+SS_SNAP_IDENT="stash-sync <stash-sync@localhost> 0 +0000"
+
+SS_COMMON_DIR=$(cd "$(git rev-parse --git-common-dir)" && pwd)
+SS_STATE_DIR=$SS_COMMON_DIR/stash-sync
+SS_DEFAULT_WT=$SS_STATE_DIR/worktree
+
+# git stash export が作るルートコミットと同じ (固定の作者・日時なので全環境で同じ ID になる)
+SS_ROOT_IDENT="git stash <git@stash> 1000684800 +0000"
+
+# ---- 小物 ---------------------------------------------------------------------
+empty_tree() { git mktree </dev/null; }
+
+host_label() { printf '%s' "${HOSTNAME:-$(hostname 2>/dev/null || echo unknown)}"; }
+
+now() { date '+%Y-%m-%d %H:%M:%S'; }
+
+# パスをファイル名 1 つに収める (/ と %、Windows でファイル名に使えない文字をエスケープ)
+enc() {
+  printf '%s' "$1" | sed -e 's/%/%25/g' -e 's|/|%2F|g' -e 's/\\/%5C/g' -e 's/:/%3A/g' -e 's/\*/%2A/g' \
+    -e 's/?/%3F/g' -e 's/"/%22/g' -e 's/</%3C/g' -e 's/>/%3E/g' -e 's/|/%7C/g'
+}
+dec() {
+  printf '%s' "$1" | sed -e 's|%2F|/|g' -e 's/%5C/\\/g' -e 's/%3A/:/g' -e 's/%2A/*/g' -e 's/%3F/?/g' \
+    -e 's/%22/"/g' -e 's/%3C/</g' -e 's/%3E/>/g' -e 's/%7C/|/g' -e 's/%25/%/g'
+}
+# Windows (Git for Windows) かどうか
+is_windows() { case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; *) return 1 ;; esac; }
+# ref 名に使えるように (英数字と . _ @ - 以外を - に)
+ref_safe() { printf '%s' "$1" | tr -c 'A-Za-z0-9._@-' '-'; }
+
+# 固定の作者・日時でコミットを作る: raw_commit <tree> <メッセージ> [<親>...]
+raw_commit() {
+  local tree=$1 msg=$2 p
+  shift 2
+  {
+    printf 'tree %s\n' "$tree"
+    for p in "$@"; do printf 'parent %s\n' "$p"; done
+    printf 'author %s\ncommitter %s\n\n%s\n' "$SS_SNAP_IDENT" "$SS_SNAP_IDENT" "$msg"
+  } | git hash-object -t commit -w --stdin
+}
+
+ensure_merge_driver() {
+  if [ "$(git config --get merge.take-theirs.driver || true)" != "cp -f %B %A" ]; then
+    git config merge.take-theirs.name "Always take theirs (stash-sync bundle)"
+    git config merge.take-theirs.driver "cp -f %B %A"
+  fi
+}
+
+# manage-stash をチェックアウトしている worktree のパス (無ければ空)
+find_worktree() {
+  git worktree list --porcelain | awk -v want="branch refs/heads/$SS_BRANCH" '
+    /^worktree / { wt = substr($0, 10) }
+    $0 == want   { print wt; exit }'
+}
+
+require_worktree() {
+  SS_WT=$(find_worktree)
+  [ -n "$SS_WT" ] || die "$SS_BRANCH の worktree がありません。先に git stash-sync-init を実行してください"
+  [ -d "$SS_WT" ] || die "worktree $SS_WT が見つかりません (git worktree prune 後に init し直してください)"
+  if [ -n "$(git -C "$SS_WT" status --porcelain)" ]; then
+    die "$SS_WT に未コミットの変更があります。git -C \"$SS_WT\" status で確認してください"
+  fi
+  ensure_merge_driver
+}
+
+# ---- スタッシュ一覧 (古い順) ----------------------------------------------------
+# 現在のローカルの refs/stash (stash@{N} ... stash@{0} の順)
+local_stash_list() {
+  git rev-parse -q --verify refs/stash >/dev/null || return 0
+  git log -g --no-color --format=%H refs/stash -- | awk '{ a[n++] = $0 } END { for (i = n - 1; i >= 0; i--) print a[i] }'
+}
+
+# stash.gitconfig の stash.id (古い順・重複除去)
+read_list() { # $1 = ファイル
+  [ -f "$1" ] || return 0
+  { git config -f "$1" --get-all stash.id || true; } | awk 'NF && !seen[$0]++'
+}
+
+# コミット (ファイルではなく manage-stash の任意のコミット) の stash.gitconfig を読む
+read_list_at() { # $1 = commit-ish
+  local tmp
+  tmp=$(mktemp)
+  if git cat-file -e "$1:$SS_LIST_FILE" 2>/dev/null; then
+    git cat-file blob "$1:$SS_LIST_FILE" >"$tmp"
+  fi
+  read_list "$tmp"
+  rm -f "$tmp"
+}
+
+root_commit() {
+  local et
+  et=$(empty_tree)
+  printf 'tree %s\nauthor %s\ncommitter %s\n\n' "$et" "$SS_ROOT_IDENT" "$SS_ROOT_IDENT" |
+    git hash-object -t commit -w --stdin
+}
+
+write_list() { # $1 = ファイル, 標準入力 = ID (古い順)
+  local root
+  root=$(root_commit)
+  {
+    printf '[stash]\n'
+    printf '\trootId = %s\n' "$root"
+    awk 'NF { printf "\tid = %s\n", $0 }'
+  } >"$1"
+}
+
+# スタッシュ本体として成立しているか (git stash の check_stash_topology と同じ条件)
+is_stash_commit() {
+  local c=$1 p1 p2 p3
+  git cat-file -e "$c^{commit}" 2>/dev/null || return 1
+  p1=$(git rev-parse -q --verify "$c^1" 2>/dev/null) || return 1
+  p2=$(git rev-parse -q --verify "$c^2" 2>/dev/null) || return 1
+  [ "$(git rev-parse -q --verify "$p2^1" 2>/dev/null || true)" = "$p1" ] || return 1
+  ! git rev-parse -q --verify "$p2^2" >/dev/null 2>&1 || return 1
+  if p3=$(git rev-parse -q --verify "$c^3" 2>/dev/null); then
+    ! git rev-parse -q --verify "$p3^1" >/dev/null 2>&1 || return 1
+    ! git rev-parse -q --verify "$c^4" >/dev/null 2>&1 || return 1
+  fi
+  return 0
+}
+
+# スタッシュチェーンコミットを 1 つ作る (git stash export の write_commit_with_parents と同じ内容)
+chain_commit() { # $1 = 親チェーン, $2 = スタッシュ本体, $3 = 空ツリー
+  {
+    printf 'tree %s\nparent %s\nparent %s\n' "$3" "$1" "$2"
+    git cat-file commit "$2" | awk 'NR == 1, /^$/ { if ($0 ~ /^(author|committer) /) print }'
+    printf '\ngit stash: '
+    git cat-file commit "$2" | awk 'body { print } /^$/ && !body { body = 1 }'
+  } | git hash-object -t commit -w --stdin
+}
+
+# 一覧 (標準入力, 古い順) からチェーンを 1 から作り直して先端を出力
+build_chain() {
+  local et cur id
+  et=$(empty_tree)
+  cur=$(root_commit)
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    cur=$(chain_commit "$cur" "$id" "$et")
+  done
+  printf '%s\n' "$cur"
+}
+
+# 一覧どおりに refs/stash を作り直す (git stash import と同じ結果。古い Git でも動くよう stash store を使う)
+restore_stash() { # 標準入力 = ID (古い順)
+  local ids id msg current prev
+  ids=$(cat)
+  current=$(local_stash_list)
+  [ "$ids" != "$current" ] || return 0
+
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    is_stash_commit "$id" || die "$id はスタッシュ本体コミットとして読めません (オブジェクト不足の可能性)"
+  done <<<"$ids"
+
+  # 上書き前の一覧を保険として残す
+  if [ -n "$current" ]; then
+    prev=$(printf '%s\n' "$current" | build_chain)
+    git update-ref -m "stash-sync: before restore" "$SS_PREV_REF" "$prev"
+    printf '%s\n' "$current" >"$SS_STATE_DIR/previous-stash-list.txt"
+  fi
+
+  git update-ref -d refs/stash 2>/dev/null || true
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    msg=$(git log -1 --format=%s "$id")
+    git stash store -m "$msg" "$id"
+  done <<<"$ids"
+  log "ローカルのスタッシュ一覧を更新しました ($(printf '%s' "$ids" | awk 'NF' | wc -l | tr -d ' ') 件)"
+}
+
+# ---- bundle -------------------------------------------------------------------
+# チェーン先端を bundle に書き出す。ベースとなる通常コミットは ID (前提条件) だけを記録する。
+make_bundle() { # $1 = 出力ファイル
+  local out=$1 tmp
+  tmp=$(mktemp "$SS_STATE_DIR/bundle.XXXXXX")
+  local -a base
+  case "$SS_BASE_EXCLUDE" in
+    all) base=("--exclude=$SS_REF_NS/*" --exclude=refs/stash --all) ;;
+    *)   base=("--exclude=$SS_RESTORED_NS/*" --remotes) ;;
+  esac
+  if git bundle create -q "$tmp" "$SS_EXPORT_REF" --not "${base[@]}" 2>/dev/null; then
+    mv -f "$tmp" "$out"
+  else
+    # 中身が無い場合でも git fetch できる空 bundle
+    rm -f "$tmp"
+    printf '# v2 git bundle\n\n' >"$out"
+  fi
+}
+
+bundle_tip() { # $1 = ファイル -> bundle 内のチェーン先端 (無ければ空)
+  [ -s "$1" ] || return 0
+  git bundle list-heads "$1" 2>/dev/null |
+    awk '$2 == "refs/stash-sync/export-stashes" || $2 == "refs/heads/export-stashes" { print $1; exit }'
+}
+
+# bundle のオブジェクトを取り込む (前提コミットが無ければ失敗させる)
+fetch_bundle() { # $1 = ファイル
+  local f=$1 ref
+  [ -s "$f" ] || return 0
+  ref=$(git bundle list-heads "$f" 2>/dev/null | awk '{ print $2; exit }')
+  [ -n "$ref" ] || return 0
+  if ! git fetch -q --no-tags --no-recurse-submodules "$f" "+$ref:$SS_IMPORT_REF" 2>"$SS_STATE_DIR/fetch-error.log"; then
+    cat "$SS_STATE_DIR/fetch-error.log" >&2
+    git bundle verify "$f" >&2 || true
+    die "bundle を取り込めません。上の「requires」のコミットがこの環境にありません。
+  本リポジトリで git fetch してから再実行するか、送り側で git config stashsync.baseExclude remotes を設定して未プッシュのコミットも同梱してください"
+  fi
+}
+
+# 一覧・チェーン・bundle を作業ツリー ($SS_WT) に書き出し、変化があればコミット
+write_state() { # $1 = コミットメッセージ, 標準入力 = ID (古い順)
+  local msg=$1 ids tip
+  ids=$(cat)
+  printf '%s\n' "$ids" | write_list "$SS_WT/$SS_LIST_FILE"
+  tip=$(printf '%s\n' "$ids" | build_chain)
+  git update-ref -m "stash-sync" "$SS_EXPORT_REF" "$tip"
+  # チェーン先端か同梱範囲の設定 (stashsync.baseExclude) が変わったときだけ bundle を作り直す
+  local key_file="$SS_STATE_DIR/bundle-key" key
+  key="$tip $SS_BASE_EXCLUDE"
+  if [ "$(bundle_tip "$SS_WT/$SS_BUNDLE_FILE")" != "$tip" ] ||
+     [ "$(cat "$key_file" 2>/dev/null)" != "$key" ]; then
+    make_bundle "$SS_WT/$SS_BUNDLE_FILE"
+    printf '%s\n' "$key" >"$key_file"
+  fi
+  git -C "$SS_WT" add -- "$SS_LIST_FILE" "$SS_BUNDLE_FILE"
+  if ! git -C "$SS_WT" diff --cached --quiet; then
+    git -C "$SS_WT" commit -q -m "$msg"
+    log "manage-stash にコミット: $msg"
+  fi
+}
+
+remote_branch_exists() { # 0: ある, 1: 無い, 2: 接続不可
+  local out
+  if ! out=$(git ls-remote --heads "$SS_REMOTE" "refs/heads/$SS_BRANCH" 2>/dev/null); then
+    return 2
+  fi
+  [ -n "$out" ]
+}
+
+fetch_remote_branch() { # 成功時 0, リモートに無い/接続不可なら 1
+  local rc=0
+  remote_branch_exists || rc=$?
+  case $rc in
+    0) git fetch -q --no-tags --no-recurse-submodules "$SS_REMOTE" "+refs/heads/$SS_BRANCH:$SS_REMOTE_REF" ;;
+    1) log "リモート $SS_REMOTE に $SS_BRANCH はまだありません"; return 1 ;;
+    *) warn "リモート $SS_REMOTE に接続できません。ローカルだけで処理します"; return 1 ;;
+  esac
+}
+
+# ---- 作業中の変更をスタッシュと同じ形のコミットにする ---------------------------------
+# カレントディレクトリの worktree について、git stash push -u と同じ形のコミット (W / I / U) を
+# plumbing で作り、W の ID を出力する。作業ツリーもインデックスも一切変更しない。変更が無ければ何も出力しない。
+# 状態が同じなら同じ ID になるよう、作者・日時は固定にしている (git stash apply --index で戻せる)。
+make_wip() {
+  local top gitdir head branch subj i_tree w_tree u_tree="" i_commit u_commit=""
+  top=$(git rev-parse --show-toplevel)
+  gitdir=$(git rev-parse --absolute-git-dir)
+  head=$(git rev-parse -q --verify HEAD) || return 0   # まだコミットが無い
+  if [ -n "$(git ls-files -u)" ]; then
+    warn "$top にコンフリクト解消中のファイルがあるため、未コミットの変更は保存できません"
+    return 0
+  fi
+  branch=$(git symbolic-ref -q --short HEAD || echo "(no branch)")
+  subj=$(git log -1 --format='%h %s' HEAD)
+
+  local idx_w idx_u
+  idx_w=$(mktemp "$gitdir/stash-sync-index-w.XXXXXX")
+  idx_u=$(mktemp "$gitdir/stash-sync-index-u.XXXXXX")
+
+  i_tree=$(git write-tree)
+  if [ -f "$gitdir/index" ]; then cp "$gitdir/index" "$idx_w"; else rm -f "$idx_w"; GIT_INDEX_FILE=$idx_w git read-tree HEAD; fi
+  (cd "$top" && GIT_INDEX_FILE=$idx_w git add -u -- .)
+  w_tree=$(GIT_INDEX_FILE=$idx_w git write-tree)
+
+  rm -f "$idx_u"
+  if [ -n "$(cd "$top" && git ls-files --others --exclude-standard | head -n 1)" ]; then
+    (cd "$top" && git ls-files -z --others --exclude-standard |
+      GIT_INDEX_FILE=$idx_u git update-index --add -z --stdin)
+    u_tree=$(GIT_INDEX_FILE=$idx_u git write-tree)
+  fi
+  rm -f "$idx_w" "$idx_u"
+
+  local head_tree
+  head_tree=$(git rev-parse "HEAD^{tree}")
+  if [ "$i_tree" = "$head_tree" ] && [ "$w_tree" = "$head_tree" ] && [ -z "$u_tree" ]; then
+    return 0
+  fi
+
+  i_commit=$(raw_commit "$i_tree" "index on $branch: $subj" "$head")
+  local -a parents=("$head" "$i_commit")
+  if [ -n "$u_tree" ]; then
+    u_commit=$(raw_commit "$u_tree" "untracked files on $branch: $subj")
+    parents+=("$u_commit")
+  fi
+  raw_commit "$w_tree" "On $branch: stash-sync snapshot" "${parents[@]}"
+}
+
+# manage-stash の .gitattributes に必要な行を揃える (古い init で作った場合の追記も兼ねる)
+ensure_attributes() { # $1 = worktree
+  local f=$1/.gitattributes line
+  for line in 'stash.gitconfig merge=union text eol=lf' 'stashes.bundle merge=take-theirs -text -diff' \
+              '*.bundle merge=take-theirs -text -diff' 'snapshot.gitconfig text eol=lf'; do
+    grep -qxF "$line" "$f" 2>/dev/null || printf '%s\n' "$line" >>"$f"
+  done
+}
+
+# 3-way の集合マージ: merge_lists <基点> <自分> <相手> (各引数は改行区切りの ID)
+# どちらかで消したものは消し、どちらかで足したものは残す。並びはスタッシュ本体の日時順 (古い順) にそろえる
+merge_lists() {
+  local ids
+  ids=$(awk -v base="$1" -v ours="$2" -v theirs="$3" 'BEGIN {
+      nb = split(base, b, "\n"); no = split(ours, o, "\n"); nt = split(theirs, t, "\n")
+      for (i = 1; i <= nb; i++) if (b[i] != "") inb[b[i]] = 1
+      for (i = 1; i <= no; i++) if (o[i] != "") ino[o[i]] = 1
+      for (i = 1; i <= nt; i++) if (t[i] != "") int_[t[i]] = 1
+      for (k in ino) if (!(k in inb) || (k in int_)) keep[k] = 1
+      for (k in int_) if (!(k in inb) || (k in ino)) keep[k] = 1
+      for (k in keep) print k
+    }')
+  [ -n "$ids" ] || return 0
+  # shellcheck disable=SC2086
+  git show -s --format='%ct %H' $ids | sort -k1,1n -k2,2 | awk '{ print $2 }'
+}
+
+# ---- 同期本体 -------------------------------------------------------------------
+# 1. ローカルのスタッシュ一覧を manage-stash にコミット
+# 2. リモートの manage-stash を取り込み、3-way マージ (stash.gitconfig は union, bundle は take-theirs)
+# 3. マージ後の一覧からスタッシュチェーンを 1 から再構成し、refs/stash を上書き
+do_sync() {
+  require_worktree
+  mkdir -p "$SS_STATE_DIR"
+
+  local local_ids merged
+  local_ids=$(local_stash_list)
+  printf '%s\n' "$local_ids" | write_state "stash: $(host_label) のスタッシュ一覧 ($(now))"
+
+  if fetch_remote_branch; then
+    if ! git merge-base --is-ancestor "$SS_REMOTE_REF" "refs/heads/$SS_BRANCH" 2>/dev/null; then
+      # リモート側 bundle のオブジェクトを先に取り込む (マージで bundle が相手側に置き換わる前に)
+      local rb
+      rb=$(mktemp "$SS_STATE_DIR/remote-bundle.XXXXXX")
+      if git cat-file -e "$SS_REMOTE_REF:$SS_BUNDLE_FILE" 2>/dev/null; then
+        git cat-file blob "$SS_REMOTE_REF:$SS_BUNDLE_FILE" >"$rb"
+        fetch_bundle "$rb"
+      fi
+      rm -f "$rb"
+
+      # 一覧は 3-way の集合として統合する (git の union マージだけだと、隣り合う行の削除が復活することがある)
+      local base_ref ours theirs base_list
+      base_ref=$(git merge-base "refs/heads/$SS_BRANCH" "$SS_REMOTE_REF" 2>/dev/null || true)
+      ours=$(read_list_at "refs/heads/$SS_BRANCH")
+      theirs=$(read_list_at "$SS_REMOTE_REF")
+      base_list=""
+      [ -z "$base_ref" ] || base_list=$(read_list_at "$base_ref")
+      SS_MERGED_LIST=$(merge_lists "$base_list" "$ours" "$theirs")
+
+      local -a opts=(--no-edit -q)
+      git -C "$SS_WT" merge-base HEAD "$SS_REMOTE_REF" >/dev/null 2>&1 || opts+=(--allow-unrelated-histories)
+      if ! git -C "$SS_WT" merge "${opts[@]}" -m "sync: $SS_REMOTE/$SS_BRANCH をマージ ($(host_label))" "$SS_REMOTE_REF"; then
+        git -C "$SS_WT" merge --abort 2>/dev/null || true
+        die "manage-stash のマージに失敗しました"
+      fi
+      log "リモートの $SS_BRANCH をマージしました"
+    fi
+  fi
+
+  if [ -n "${SS_MERGED_LIST+x}" ]; then
+    merged=$SS_MERGED_LIST
+    unset SS_MERGED_LIST
+  else
+    merged=$(read_list "$SS_WT/$SS_LIST_FILE")
+  fi
+  local id
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    git cat-file -e "$id^{commit}" 2>/dev/null || die "スタッシュ $id のオブジェクトがありません (bundle が不完全です)"
+  done <<<"$merged"
+
+  printf '%s\n' "$merged" | restore_stash
+  # マージ後の一覧で bundle を作り直す (自分側にしか無いスタッシュも含めるため)
+  printf '%s\n' "$merged" | write_state "sync: 一覧を再構成 ($(host_label), $(now))"
+  git update-ref -d "$SS_IMPORT_REF" 2>/dev/null || true
+}
+
+do_push() {
+  require_worktree
+  if git -C "$SS_WT" push -q "$SS_REMOTE" "refs/heads/$SS_BRANCH:refs/heads/$SS_BRANCH"; then
+    log "$SS_REMOTE の $SS_BRANCH にプッシュしました"
+  else
+    die "プッシュできませんでした (他の環境が先にプッシュした場合は git backup をもう一度実行してください)"
+  fi
+}

@@ -1,0 +1,11 @@
+# ~/.gitconfig に追記する内容 (bash install.sh を使えば自動で登録されます)
+# take-theirs はリポジトリごとに git stash-sync-init が自動で設定しますが、ここに書いておけば全リポジトリで有効です。
+[merge "take-theirs"]
+	name = Always take theirs (stash-sync bundle)
+	driver = cp -f %B %A
+
+[alias]
+	stash-sync-init = "!bash ~/.git-scripts/stash-sync/init.sh"
+	sync = "!bash ~/.git-scripts/stash-sync/sync.sh"
+	backup = "!bash ~/.git-scripts/stash-sync/backup.sh"
+	stash-sync-restore = "!bash ~/.git-scripts/stash-sync/restore.sh"

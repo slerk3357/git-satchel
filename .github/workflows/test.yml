@@ -1,0 +1,17 @@
+# Windows (Git Bash)・Linux (Ubuntu = Debian 系)・macOS で test/run-tests.sh を実行する
+name: test
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: git --version && bash --version | head -n 1
+      - run: bash test/run-tests.sh
