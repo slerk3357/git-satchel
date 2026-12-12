@@ -38,7 +38,7 @@ hosts/<PC名>/
 
 - **Windows**: Git for Windows に付属の Git Bash (bash 5)。エイリアス経由なら PowerShell やコマンドプロンプトの `git backup` からも動きます。submodule の入れ子でパスが長くなるため、`git stash-sync-init` がそのリポジトリの `core.longpaths` を `true` にします。
 - **Linux (Debian 系)**: bash と git だけで動きます (既定の awk である mawk で確認済み)。
-- **macOS**: bash 3.2 と BSD 系のコマンドでも動くように書いています (macOS と同じ系統の awk で確認済み、実機は未確認)。
+- **macOS**: bash 3.2 と BSD 系のコマンドでも動くように書いています (GitHub Actions の macOS で 41 項目のテストが通っています)。
 - git 2.25 以降。Git 2.51 以降の `git stash export` / `import` とは形式を合わせています。
 - `.github/workflows/test.yml` を置いたリポジトリでは、GitHub Actions で Windows・Ubuntu・macOS の 3 つでテストが走ります。
 
@@ -120,4 +120,4 @@ bash test/run-tests.sh
 ## まだ試せていないこと
 
 - Git 2.51 以降の `git stash import` との組み合わせ (形式は git のソースに合わせてあります)。
-- Windows・macOS の実機での実行 (テストは Linux 上で、Debian の mawk と macOS 系の awk の両方で通しています。GitHub Actions のワークフローを置けば、3 つの OS で自動で確かめられます)。
+- 手元の Windows・macOS の PC での実行 (GitHub Actions の Windows・Ubuntu・macOS、Git 2.56 ではテストが通っています)。
