@@ -30,7 +30,8 @@ state() { # 作業ツリーとインデックスの状態 (ファイル内容込
     find . \( -path ./.git -o -path ./lib \) -prune -o -type f -print | sort | while read -r f; do printf '%s ' "$f"; cksum <"$f"; done)
 }
 mstree() { git -C "$WORK/backup.git" ls-tree -r --name-only "${2:-manage-stash}" | grep -c -- "$1" || true; }
-cfgget() { git config -f <(git -C "$WORK/backup.git" show "manage-stash:hosts/$1/snapshot.gitconfig") "$2"; }
+# Windows の git.exe は /dev/fd/... (プロセス置換) を開けないので、いったんファイルに書き出す
+cfgget() { git -C "$WORK/backup.git" show "manage-stash:hosts/$1/snapshot.gitconfig" >"$WORK/cfgget.tmp" && git config -f "$WORK/cfgget.tmp" "$2"; }
 
 # ---- 用意: submodule の入れ子 (本リポジトリ ← lib ← deep) ---------------------------
 for r in deep lib origin backup; do git init -q --bare "$WORK/$r.git"; done

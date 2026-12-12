@@ -346,8 +346,9 @@ ensure_attributes() { # $1 = worktree
 # どちらかで消したものは消し、どちらかで足したものは残す。並びはスタッシュ本体の日時順 (古い順) にそろえる
 merge_lists() {
   local ids
-  ids=$(awk -v base="$1" -v ours="$2" -v theirs="$3" 'BEGIN {
-      nb = split(base, b, "\n"); no = split(ours, o, "\n"); nt = split(theirs, t, "\n")
+  # 改行を含む値は -v では渡せない awk (macOS など) があるので、環境変数経由で渡す
+  ids=$(SS_ML_BASE=$1 SS_ML_OURS=$2 SS_ML_THEIRS=$3 awk 'BEGIN {
+      nb = split(ENVIRON["SS_ML_BASE"], b, "\n"); no = split(ENVIRON["SS_ML_OURS"], o, "\n"); nt = split(ENVIRON["SS_ML_THEIRS"], t, "\n")
       for (i = 1; i <= nb; i++) if (b[i] != "") inb[b[i]] = 1
       for (i = 1; i <= no; i++) if (o[i] != "") ino[o[i]] = 1
       for (i = 1; i <= nt; i++) if (t[i] != "") int_[t[i]] = 1
