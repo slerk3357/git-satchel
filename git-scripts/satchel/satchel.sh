@@ -29,6 +29,9 @@ USAGE
 # ただし途中に、それ自体で git satchel init 済みのリポジトリがあり、その外側が未設定なら、そこで止まる
 goto_top() {
   local top sp found=""
+  # git がエイリアスに渡す GIT_DIR などがあると、ほかのフォルダを git -C で調べても同じリポジトリを見てしまう。
+  # エイリアスはカレントのリポジトリの最上位で動くので、外してもそのリポジトリを指すことは変わらない
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
   top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
   [ -z "$(git -C "$top" config --local --get satchel.remote 2>/dev/null || true)" ] || found=$top
   while sp=$(git -C "$top" rev-parse --show-superproject-working-tree 2>/dev/null) && [ -n "$sp" ]; do
@@ -38,8 +41,6 @@ goto_top() {
   [ -n "$found" ] || found=$top
   if [ "$found" != "$(git rev-parse --show-toplevel)" ]; then
     printf '[satchel] submodule の中なので、親のリポジトリ %s を対象にします\n' "$found" >&2
-    # git がエイリアスに渡した submodule 側の GIT_DIR などを外し、移った先のリポジトリを使わせる
-    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
   fi
   cd "$found"
 }

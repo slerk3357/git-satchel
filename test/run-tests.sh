@@ -323,6 +323,13 @@ HOSTNAME=machineA git satchel backup >/dev/null 2>"$WORK/err" || { cat "$WORK/er
 check "submodule の中で実行すると親のリポジトリが対象になる" grep -q "親のリポジトリ" "$WORK/err"
 cd "$WORK/A/lib/deep"
 check "入れ子の submodule の中からでも同じ" bash -c 'HOSTNAME=machineA git satchel sync 2>&1 >/dev/null | grep -q "親のリポジトリ"'
+cd "$WORK/A wt2"
+git submodule update -q --init --recursive 2>/dev/null
+cd "$WORK/A wt2/lib/deep"
+HOSTNAME=machineA git satchel backup >/dev/null 2>"$WORK/err" || { cat "$WORK/err" >&2; fail "worktree の中の submodule から backup できない"; }
+check "worktree の中の入れ子の submodule からは、その worktree を対象にする" grep -q "A wt2 を対象" "$WORK/err"
+check "その worktree は A と同じ clone として保存される (clone は増えない)" [ "$(git -C "$WORK/backup.git" ls-tree --name-only satchel-main:hosts/machineA/clones | grep -c 'wt2')" -eq 0 ]
+check "その worktree の submodule も worktree ごとに保存される" [ "$(mstree 'hosts/machineA/clones/A/worktrees/A-wt2/submodules/lib/worktrees/@main/submodules/deep/snapshot.gitconfig')" -eq 1 ]
 cd "$WORK/F"
 HOSTNAME=machineF git satchel backup backup >/dev/null 2>&1
 check "backup <名前> でその回だけ別のバックアップ先に保存する" git -C "$WORK/backup.git" rev-parse -q --verify "refs/heads/$br"
