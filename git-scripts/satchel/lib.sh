@@ -1,29 +1,29 @@
 #!/usr/bin/env bash
-# stash-sync 共通ライブラリ (Windows の Git Bash / Linux 共通)
+# satchel 共通ライブラリ (Windows の Git Bash / Linux 共通)
 #
 # 用語 (Gemini との会話で決めたもの):
 #   スタッシュ本体コミット     : refs/stash の各エントリ (W コミット。^2 が index, ^3 が untracked)
 #   スタッシュチェーンコミット : ^1 が 1 つ前のチェーン, ^2 がスタッシュ本体のラッパー
 #                                (git stash export と同じ形式。空ツリー・"git stash: " 接頭辞)
-#   manage-stash ブランチ     : stash.gitconfig と stashes.bundle だけを持つ孤児ブランチ
+#   satchel ブランチ           : stash.gitconfig と stashes.bundle だけを持つ孤児ブランチ
 
 set -euo pipefail
 
-SS_LOG_PREFIX="[stash-sync]"
-log()  { printf '%s %s\n' "$SS_LOG_PREFIX" "$*"; }
-warn() { printf '%s 警告: %s\n' "$SS_LOG_PREFIX" "$*" >&2; }
-die()  { printf '%s エラー: %s\n' "$SS_LOG_PREFIX" "$*" >&2; exit 1; }
+SC_LOG_PREFIX="[satchel]"
+log()  { printf '%s %s\n' "$SC_LOG_PREFIX" "$*"; }
+warn() { printf '%s 警告: %s\n' "$SC_LOG_PREFIX" "$*" >&2; }
+die()  { printf '%s エラー: %s\n' "$SC_LOG_PREFIX" "$*" >&2; exit 1; }
 
 git rev-parse --git-dir >/dev/null 2>&1 || die "git リポジトリの中で実行してください"
 
-# ---- 設定 (リポジトリごとに git config で変更可) ---------------------------------
-# 既定のバックアップ先 (リモート名のほか URL もそのまま書ける)
-SS_DEFAULT_REMOTE=https://github.com/slerk3357/local-sync.git
+# ---- 設定 (git config で変更可。リポジトリごとの設定が全体の設定より優先) ----------------
+# バックアップ先 satchel.remote (リモート名か URL): install.sh が、install.sh を取り出したリポジトリの
+# origin を全体の設定 (git config --global) に書き込む
 
-# 既定のブランチ名: manage-stash-<持ち主>-<リポジトリ名>
+# 既定のブランチ名: satchel-<持ち主>-<リポジトリ名>
 # (1 つのバックアップ先に複数のリポジトリをまとめるので、origin の URL からリポジトリごとの名前を作る。
-#  https://github.com/o/r.git も git@github.com:o/r.git も manage-stash-o-r になる。origin が無ければフォルダ名)
-ss_default_branch() {
+#  https://github.com/o/r.git も git@github.com:o/r.git も satchel-o-r になる。origin が無ければフォルダ名)
+sc_default_branch() {
   local url s repo rest owner name
   url=$(git config --get remote.origin.url 2>/dev/null || true)
   if [ -n "$url" ]; then
@@ -34,51 +34,56 @@ ss_default_branch() {
     name=$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")
   fi
   name=$(printf '%s' "$name" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9._-' '-')
-  printf 'manage-stash-%s\n' "${name:-repo}"
+  printf 'satchel-%s\n' "${name:-repo}"
 }
-SS_BRANCH=$(git config --get stashsync.branch || ss_default_branch)
-SS_REMOTE=$(git config --get stashsync.remote || echo "$SS_DEFAULT_REMOTE")
+SC_BRANCH=$(git config --get satchel.branch || sc_default_branch)
+SC_REMOTE=$(git config --get satchel.remote || true)
 
 # このツールは「本リポジトリにプッシュできない分」の退避用なので、バックアップ先が本リポジトリ (origin) と
 # 同じなら止める。https / ssh / 末尾の .git や / の違いは同じものとして比べる
-ss_norm_url() {
+sc_norm_url() {
   local u=${1//\\//}
   case "$u" in *://*) u=${u#*://} ;; *@*:*) u=${u#*@}; u=${u/://} ;; esac
   u=${u#*@}; u=${u%/}; u=${u%.git}
   printf '%s\n' "$u" | tr 'A-Z' 'a-z'
 }
-ss_remote_url() { # リモート名なら設定の URL、それ以外 (URL やパス) はそのまま
+sc_remote_url() { # リモート名なら設定の URL、それ以外 (URL やパス) はそのまま
   git config --get "remote.$1.pushurl" 2>/dev/null || git config --get "remote.$1.url" 2>/dev/null || printf '%s\n' "$1"
 }
-ss_origin_url=$(git config --get remote.origin.url 2>/dev/null || true)
-if [ "$SS_REMOTE" = origin ] ||
-   { [ -n "$ss_origin_url" ] && [ "$(ss_norm_url "$(ss_remote_url "$SS_REMOTE")")" = "$(ss_norm_url "$ss_origin_url")" ]; }; then
-  die "バックアップ先 ($SS_REMOTE) が本リポジトリ (origin) と同じです。git config stashsync.remote で別のリポジトリを指定してください"
-fi
+# バックアップ先を使うコマンド (init / sync / backup / restore) の最初に呼ぶ
+sc_check_remote() {
+  local origin_url
+  [ -n "$SC_REMOTE" ] || die "バックアップ先が決まっていません。install.sh を実行し直すか、git config --global satchel.remote <URL> で指定してください"
+  origin_url=$(git config --get remote.origin.url 2>/dev/null || true)
+  if [ "$SC_REMOTE" = origin ] ||
+     { [ -n "$origin_url" ] && [ "$(sc_norm_url "$(sc_remote_url "$SC_REMOTE")")" = "$(sc_norm_url "$origin_url")" ]; }; then
+    die "バックアップ先 ($SC_REMOTE) が本リポジトリ (origin) と同じです。git config satchel.remote で別のリポジトリを指定してください"
+  fi
+}
 # スタッシュの bundle からベースとして除外する範囲:
 #   remotes (既定): リモート追跡ブランチにあるコミットだけ除外 (未プッシュのコミットの上のスタッシュも丸ごと届く)
 #   all           : 手元のどこかの ref にあるコミットはすべて除外 (bundle は小さいが、受け取る側に同じコミットが必要)
-SS_BASE_EXCLUDE=$(git config --get stashsync.baseExclude || echo remotes)
+SC_BASE_EXCLUDE=$(git config --get satchel.baseExclude || echo remotes)
 
-SS_LIST_FILE=stash.gitconfig
-SS_BUNDLE_FILE=stashes.bundle
-SS_REF_NS=refs/stash-sync
-SS_EXPORT_REF=$SS_REF_NS/export-stashes      # 再構成したスタッシュチェーンの先端 (GC 保護も兼ねる)
-SS_PREV_REF=$SS_REF_NS/previous-stashes      # 直前のローカルスタッシュ一覧のチェーン (上書き前の保険)
-SS_REMOTE_REF=$SS_REF_NS/remote              # リモートの manage-stash
-SS_IMPORT_REF=$SS_REF_NS/imported            # bundle から取り込んだチェーン
-SS_SNAPSHOT_REF=$SS_REF_NS/snapshot          # この環境の状態のスナップショット (git backup で更新)
-SS_RESTORED_NS=refs/remotes/stash-sync       # 他の環境から復元したブランチ (git stash-sync-restore)
+SC_LIST_FILE=stash.gitconfig
+SC_BUNDLE_FILE=stashes.bundle
+SC_REF_NS=refs/satchel
+SC_EXPORT_REF=$SC_REF_NS/export-stashes      # 再構成したスタッシュチェーンの先端 (GC 保護も兼ねる)
+SC_PREV_REF=$SC_REF_NS/previous-stashes      # 直前のローカルスタッシュ一覧のチェーン (上書き前の保険)
+SC_REMOTE_REF=$SC_REF_NS/remote              # リモートの satchel ブランチ
+SC_IMPORT_REF=$SC_REF_NS/imported            # bundle から取り込んだチェーン
+SC_SNAPSHOT_REF=$SC_REF_NS/snapshot          # この環境の状態のスナップショット (git satchel backup で更新)
+SC_RESTORED_NS=refs/remotes/satchel       # 他の環境から復元したブランチ (git satchel restore)
 
 # スナップショット用の固定の作者・日時 (状態が同じなら同じコミット ID になり、無駄なコミットが増えない)
-SS_SNAP_IDENT="stash-sync <stash-sync@localhost> 0 +0000"
+SC_SNAP_IDENT="satchel <satchel@localhost> 0 +0000"
 
-SS_COMMON_DIR=$(cd "$(git rev-parse --git-common-dir)" && pwd)
-SS_STATE_DIR=$SS_COMMON_DIR/stash-sync
-SS_DEFAULT_WT=$SS_STATE_DIR/worktree
+SC_COMMON_DIR=$(cd "$(git rev-parse --git-common-dir)" && pwd)
+SC_STATE_DIR=$SC_COMMON_DIR/satchel
+SC_DEFAULT_WT=$SC_STATE_DIR/worktree
 
 # git stash export が作るルートコミットと同じ (固定の作者・日時なので全環境で同じ ID になる)
-SS_ROOT_IDENT="git stash <git@stash> 1000684800 +0000"
+SC_ROOT_IDENT="git stash <git@stash> 1000684800 +0000"
 
 # ---- 小物 ---------------------------------------------------------------------
 empty_tree() { git mktree </dev/null; }
@@ -108,30 +113,30 @@ raw_commit() {
   {
     printf 'tree %s\n' "$tree"
     for p in "$@"; do printf 'parent %s\n' "$p"; done
-    printf 'author %s\ncommitter %s\n\n%s\n' "$SS_SNAP_IDENT" "$SS_SNAP_IDENT" "$msg"
+    printf 'author %s\ncommitter %s\n\n%s\n' "$SC_SNAP_IDENT" "$SC_SNAP_IDENT" "$msg"
   } | git hash-object -t commit -w --stdin
 }
 
 ensure_merge_driver() {
-  if [ "$(git config --get merge.take-theirs.driver || true)" != "cp -f %B %A" ]; then
-    git config merge.take-theirs.name "Always take theirs (stash-sync bundle)"
-    git config merge.take-theirs.driver "cp -f %B %A"
+  if [ "$(git config --get merge.satchel-take-theirs.driver || true)" != "cp -f %B %A" ]; then
+    git config merge.satchel-take-theirs.name "Always take theirs (satchel bundle)"
+    git config merge.satchel-take-theirs.driver "cp -f %B %A"
   fi
 }
 
-# manage-stash をチェックアウトしている worktree のパス (無ければ空)
+# satchel ブランチをチェックアウトしている worktree のパス (無ければ空)
 find_worktree() {
-  git worktree list --porcelain | awk -v want="branch refs/heads/$SS_BRANCH" '
+  git worktree list --porcelain | awk -v want="branch refs/heads/$SC_BRANCH" '
     /^worktree / { wt = substr($0, 10) }
     $0 == want   { print wt; exit }'
 }
 
 require_worktree() {
-  SS_WT=$(find_worktree)
-  [ -n "$SS_WT" ] || die "$SS_BRANCH の worktree がありません。先に git stash-sync-init を実行してください"
-  [ -d "$SS_WT" ] || die "worktree $SS_WT が見つかりません (git worktree prune 後に init し直してください)"
-  if [ -n "$(git -C "$SS_WT" status --porcelain)" ]; then
-    die "$SS_WT に未コミットの変更があります。git -C \"$SS_WT\" status で確認してください"
+  SC_WT=$(find_worktree)
+  [ -n "$SC_WT" ] || die "$SC_BRANCH の worktree がありません。先に git satchel init を実行してください"
+  [ -d "$SC_WT" ] || die "worktree $SC_WT が見つかりません (git worktree prune 後に init し直してください)"
+  if [ -n "$(git -C "$SC_WT" status --porcelain)" ]; then
+    die "$SC_WT に未コミットの変更があります。git -C \"$SC_WT\" status で確認してください"
   fi
   ensure_merge_driver
 }
@@ -149,12 +154,12 @@ read_list() { # $1 = ファイル
   { git config -f "$1" --get-all stash.id || true; } | awk 'NF && !seen[$0]++'
 }
 
-# コミット (ファイルではなく manage-stash の任意のコミット) の stash.gitconfig を読む
+# コミット (ファイルではなく satchel ブランチの任意のコミット) の stash.gitconfig を読む
 read_list_at() { # $1 = commit-ish
   local tmp
   tmp=$(mktemp)
-  if git cat-file -e "$1:$SS_LIST_FILE" 2>/dev/null; then
-    git cat-file blob "$1:$SS_LIST_FILE" >"$tmp"
+  if git cat-file -e "$1:$SC_LIST_FILE" 2>/dev/null; then
+    git cat-file blob "$1:$SC_LIST_FILE" >"$tmp"
   fi
   read_list "$tmp"
   rm -f "$tmp"
@@ -163,7 +168,7 @@ read_list_at() { # $1 = commit-ish
 root_commit() {
   local et
   et=$(empty_tree)
-  printf 'tree %s\nauthor %s\ncommitter %s\n\n' "$et" "$SS_ROOT_IDENT" "$SS_ROOT_IDENT" |
+  printf 'tree %s\nauthor %s\ncommitter %s\n\n' "$et" "$SC_ROOT_IDENT" "$SC_ROOT_IDENT" |
     git hash-object -t commit -w --stdin
 }
 
@@ -229,8 +234,8 @@ restore_stash() { # 標準入力 = ID (古い順)
   # 上書き前の一覧を保険として残す
   if [ -n "$current" ]; then
     prev=$(printf '%s\n' "$current" | build_chain)
-    git update-ref -m "stash-sync: before restore" "$SS_PREV_REF" "$prev"
-    printf '%s\n' "$current" >"$SS_STATE_DIR/previous-stash-list.txt"
+    git update-ref -m "satchel: before restore" "$SC_PREV_REF" "$prev"
+    printf '%s\n' "$current" >"$SC_STATE_DIR/previous-stash-list.txt"
   fi
 
   git update-ref -d refs/stash 2>/dev/null || true
@@ -246,13 +251,13 @@ restore_stash() { # 標準入力 = ID (古い順)
 # チェーン先端を bundle に書き出す。ベースとなる通常コミットは ID (前提条件) だけを記録する。
 make_bundle() { # $1 = 出力ファイル
   local out=$1 tmp
-  tmp=$(mktemp "$SS_STATE_DIR/bundle.XXXXXX")
+  tmp=$(mktemp "$SC_STATE_DIR/bundle.XXXXXX")
   local -a base
-  case "$SS_BASE_EXCLUDE" in
-    all) base=("--exclude=$SS_REF_NS/*" --exclude=refs/stash --all) ;;
-    *)   base=("--exclude=$SS_RESTORED_NS/*" --remotes) ;;
+  case "$SC_BASE_EXCLUDE" in
+    all) base=("--exclude=$SC_REF_NS/*" --exclude=refs/stash --all) ;;
+    *)   base=("--exclude=$SC_RESTORED_NS/*" --remotes) ;;
   esac
-  if git bundle create -q "$tmp" "$SS_EXPORT_REF" --not "${base[@]}" 2>/dev/null; then
+  if git bundle create -q "$tmp" "$SC_EXPORT_REF" --not "${base[@]}" 2>/dev/null; then
     mv -f "$tmp" "$out"
   else
     # 中身が無い場合でも git fetch できる空 bundle
@@ -264,7 +269,7 @@ make_bundle() { # $1 = 出力ファイル
 bundle_tip() { # $1 = ファイル -> bundle 内のチェーン先端 (無ければ空)
   [ -s "$1" ] || return 0
   git bundle list-heads "$1" 2>/dev/null |
-    awk '$2 == "refs/stash-sync/export-stashes" || $2 == "refs/heads/export-stashes" { print $1; exit }'
+    awk '$2 == "refs/satchel/export-stashes" || $2 == "refs/heads/export-stashes" { print $1; exit }'
 }
 
 # bundle のオブジェクトを取り込む (前提コミットが無ければ失敗させる)
@@ -273,39 +278,39 @@ fetch_bundle() { # $1 = ファイル
   [ -s "$f" ] || return 0
   ref=$(git bundle list-heads "$f" 2>/dev/null | awk '{ print $2; exit }')
   [ -n "$ref" ] || return 0
-  if ! git fetch -q --no-tags --no-recurse-submodules "$f" "+$ref:$SS_IMPORT_REF" 2>"$SS_STATE_DIR/fetch-error.log"; then
-    cat "$SS_STATE_DIR/fetch-error.log" >&2
+  if ! git fetch -q --no-tags --no-recurse-submodules "$f" "+$ref:$SC_IMPORT_REF" 2>"$SC_STATE_DIR/fetch-error.log"; then
+    cat "$SC_STATE_DIR/fetch-error.log" >&2
     git bundle verify "$f" >&2 || true
     die "bundle を取り込めません。上の「requires」のコミットがこの環境にありません。
-  本リポジトリで git fetch してから再実行するか、送り側で git config stashsync.baseExclude remotes を設定して未プッシュのコミットも同梱してください"
+  本リポジトリで git fetch してから再実行するか、送り側で git config satchel.baseExclude remotes を設定して未プッシュのコミットも同梱してください"
   fi
 }
 
-# 一覧・チェーン・bundle を作業ツリー ($SS_WT) に書き出し、変化があればコミット
+# 一覧・チェーン・bundle を作業ツリー ($SC_WT) に書き出し、変化があればコミット
 write_state() { # $1 = コミットメッセージ, 標準入力 = ID (古い順)
   local msg=$1 ids tip
   ids=$(cat)
-  printf '%s\n' "$ids" | write_list "$SS_WT/$SS_LIST_FILE"
+  printf '%s\n' "$ids" | write_list "$SC_WT/$SC_LIST_FILE"
   tip=$(printf '%s\n' "$ids" | build_chain)
-  git update-ref -m "stash-sync" "$SS_EXPORT_REF" "$tip"
-  # チェーン先端か同梱範囲の設定 (stashsync.baseExclude) が変わったときだけ bundle を作り直す
-  local key_file="$SS_STATE_DIR/bundle-key" key
-  key="$tip $SS_BASE_EXCLUDE"
-  if [ "$(bundle_tip "$SS_WT/$SS_BUNDLE_FILE")" != "$tip" ] ||
+  git update-ref -m "satchel" "$SC_EXPORT_REF" "$tip"
+  # チェーン先端か同梱範囲の設定 (satchel.baseExclude) が変わったときだけ bundle を作り直す
+  local key_file="$SC_STATE_DIR/bundle-key" key
+  key="$tip $SC_BASE_EXCLUDE"
+  if [ "$(bundle_tip "$SC_WT/$SC_BUNDLE_FILE")" != "$tip" ] ||
      [ "$(cat "$key_file" 2>/dev/null)" != "$key" ]; then
-    make_bundle "$SS_WT/$SS_BUNDLE_FILE"
+    make_bundle "$SC_WT/$SC_BUNDLE_FILE"
     printf '%s\n' "$key" >"$key_file"
   fi
-  git -C "$SS_WT" add -- "$SS_LIST_FILE" "$SS_BUNDLE_FILE"
-  if ! git -C "$SS_WT" diff --cached --quiet; then
-    git -C "$SS_WT" commit -q -m "$msg"
-    log "manage-stash にコミット: $msg"
+  git -C "$SC_WT" add -- "$SC_LIST_FILE" "$SC_BUNDLE_FILE"
+  if ! git -C "$SC_WT" diff --cached --quiet; then
+    git -C "$SC_WT" commit -q -m "$msg"
+    log "satchel ブランチにコミット: $msg"
   fi
 }
 
 remote_branch_exists() { # 0: ある, 1: 無い, 2: 接続不可
   local out
-  if ! out=$(git ls-remote --heads "$SS_REMOTE" "refs/heads/$SS_BRANCH" 2>/dev/null); then
+  if ! out=$(git ls-remote --heads "$SC_REMOTE" "refs/heads/$SC_BRANCH" 2>/dev/null); then
     return 2
   fi
   [ -n "$out" ]
@@ -315,9 +320,9 @@ fetch_remote_branch() { # 成功時 0, リモートに無い/接続不可なら 
   local rc=0
   remote_branch_exists || rc=$?
   case $rc in
-    0) git fetch -q --no-tags --no-recurse-submodules "$SS_REMOTE" "+refs/heads/$SS_BRANCH:$SS_REMOTE_REF" ;;
-    1) log "リモート $SS_REMOTE に $SS_BRANCH はまだありません"; return 1 ;;
-    *) warn "リモート $SS_REMOTE に接続できません。ローカルだけで処理します"; return 1 ;;
+    0) git fetch -q --no-tags --no-recurse-submodules "$SC_REMOTE" "+refs/heads/$SC_BRANCH:$SC_REMOTE_REF" ;;
+    1) log "リモート $SC_REMOTE に $SC_BRANCH はまだありません"; return 1 ;;
+    *) warn "リモート $SC_REMOTE に接続できません。ローカルだけで処理します"; return 1 ;;
   esac
 }
 
@@ -338,8 +343,8 @@ make_wip() {
   subj=$(git log -1 --format='%h %s' HEAD)
 
   local idx_w idx_u
-  idx_w=$(mktemp "$gitdir/stash-sync-index-w.XXXXXX")
-  idx_u=$(mktemp "$gitdir/stash-sync-index-u.XXXXXX")
+  idx_w=$(mktemp "$gitdir/satchel-index-w.XXXXXX")
+  idx_u=$(mktemp "$gitdir/satchel-index-u.XXXXXX")
 
   i_tree=$(git write-tree)
   if [ -f "$gitdir/index" ]; then cp "$gitdir/index" "$idx_w"; else rm -f "$idx_w"; GIT_INDEX_FILE=$idx_w git read-tree HEAD; fi
@@ -366,14 +371,14 @@ make_wip() {
     u_commit=$(raw_commit "$u_tree" "untracked files on $branch: $subj")
     parents+=("$u_commit")
   fi
-  raw_commit "$w_tree" "On $branch: stash-sync snapshot" "${parents[@]}"
+  raw_commit "$w_tree" "On $branch: satchel snapshot" "${parents[@]}"
 }
 
-# manage-stash の .gitattributes に必要な行を揃える (古い init で作った場合の追記も兼ねる)
+# satchel ブランチの .gitattributes に必要な行を揃える (古い init で作った場合の追記も兼ねる)
 ensure_attributes() { # $1 = worktree
   local f=$1/.gitattributes line
-  for line in 'stash.gitconfig merge=union text eol=lf' 'stashes.bundle merge=take-theirs -text -diff' \
-              '*.bundle merge=take-theirs -text -diff' 'snapshot.gitconfig text eol=lf'; do
+  for line in 'stash.gitconfig merge=union text eol=lf' 'stashes.bundle merge=satchel-take-theirs -text -diff' \
+              '*.bundle merge=satchel-take-theirs -text -diff' 'snapshot.gitconfig text eol=lf'; do
     grep -qxF "$line" "$f" 2>/dev/null || printf '%s\n' "$line" >>"$f"
   done
 }
@@ -383,8 +388,8 @@ ensure_attributes() { # $1 = worktree
 merge_lists() {
   local ids
   # 改行を含む値は -v では渡せない awk (macOS など) があるので、環境変数経由で渡す
-  ids=$(SS_ML_BASE=$1 SS_ML_OURS=$2 SS_ML_THEIRS=$3 awk 'BEGIN {
-      nb = split(ENVIRON["SS_ML_BASE"], b, "\n"); no = split(ENVIRON["SS_ML_OURS"], o, "\n"); nt = split(ENVIRON["SS_ML_THEIRS"], t, "\n")
+  ids=$(SC_ML_BASE=$1 SC_ML_OURS=$2 SC_ML_THEIRS=$3 awk 'BEGIN {
+      nb = split(ENVIRON["SC_ML_BASE"], b, "\n"); no = split(ENVIRON["SC_ML_OURS"], o, "\n"); nt = split(ENVIRON["SC_ML_THEIRS"], t, "\n")
       for (i = 1; i <= nb; i++) if (b[i] != "") inb[b[i]] = 1
       for (i = 1; i <= no; i++) if (o[i] != "") ino[o[i]] = 1
       for (i = 1; i <= nt; i++) if (t[i] != "") int_[t[i]] = 1
@@ -398,52 +403,52 @@ merge_lists() {
 }
 
 # ---- 同期本体 -------------------------------------------------------------------
-# 1. ローカルのスタッシュ一覧を manage-stash にコミット
-# 2. リモートの manage-stash を取り込み、3-way マージ (stash.gitconfig は union, bundle は take-theirs)
+# 1. ローカルのスタッシュ一覧を satchel ブランチにコミット
+# 2. リモートの satchel ブランチを取り込み、3-way マージ (stash.gitconfig は union, bundle は satchel-take-theirs)
 # 3. マージ後の一覧からスタッシュチェーンを 1 から再構成し、refs/stash を上書き
 do_sync() {
   require_worktree
-  mkdir -p "$SS_STATE_DIR"
+  mkdir -p "$SC_STATE_DIR"
 
   local local_ids merged
   local_ids=$(local_stash_list)
   printf '%s\n' "$local_ids" | write_state "stash: $(host_label) のスタッシュ一覧 ($(now))"
 
   if fetch_remote_branch; then
-    if ! git merge-base --is-ancestor "$SS_REMOTE_REF" "refs/heads/$SS_BRANCH" 2>/dev/null; then
+    if ! git merge-base --is-ancestor "$SC_REMOTE_REF" "refs/heads/$SC_BRANCH" 2>/dev/null; then
       # リモート側 bundle のオブジェクトを先に取り込む (マージで bundle が相手側に置き換わる前に)
       local rb
-      rb=$(mktemp "$SS_STATE_DIR/remote-bundle.XXXXXX")
-      if git cat-file -e "$SS_REMOTE_REF:$SS_BUNDLE_FILE" 2>/dev/null; then
-        git cat-file blob "$SS_REMOTE_REF:$SS_BUNDLE_FILE" >"$rb"
+      rb=$(mktemp "$SC_STATE_DIR/remote-bundle.XXXXXX")
+      if git cat-file -e "$SC_REMOTE_REF:$SC_BUNDLE_FILE" 2>/dev/null; then
+        git cat-file blob "$SC_REMOTE_REF:$SC_BUNDLE_FILE" >"$rb"
         fetch_bundle "$rb"
       fi
       rm -f "$rb"
 
       # 一覧は 3-way の集合として統合する (git の union マージだけだと、隣り合う行の削除が復活することがある)
       local base_ref ours theirs base_list
-      base_ref=$(git merge-base "refs/heads/$SS_BRANCH" "$SS_REMOTE_REF" 2>/dev/null || true)
-      ours=$(read_list_at "refs/heads/$SS_BRANCH")
-      theirs=$(read_list_at "$SS_REMOTE_REF")
+      base_ref=$(git merge-base "refs/heads/$SC_BRANCH" "$SC_REMOTE_REF" 2>/dev/null || true)
+      ours=$(read_list_at "refs/heads/$SC_BRANCH")
+      theirs=$(read_list_at "$SC_REMOTE_REF")
       base_list=""
       [ -z "$base_ref" ] || base_list=$(read_list_at "$base_ref")
-      SS_MERGED_LIST=$(merge_lists "$base_list" "$ours" "$theirs")
+      SC_MERGED_LIST=$(merge_lists "$base_list" "$ours" "$theirs")
 
       local -a opts=(--no-edit -q)
-      git -C "$SS_WT" merge-base HEAD "$SS_REMOTE_REF" >/dev/null 2>&1 || opts+=(--allow-unrelated-histories)
-      if ! git -C "$SS_WT" merge "${opts[@]}" -m "sync: $SS_REMOTE/$SS_BRANCH をマージ ($(host_label))" "$SS_REMOTE_REF"; then
-        git -C "$SS_WT" merge --abort 2>/dev/null || true
-        die "manage-stash のマージに失敗しました"
+      git -C "$SC_WT" merge-base HEAD "$SC_REMOTE_REF" >/dev/null 2>&1 || opts+=(--allow-unrelated-histories)
+      if ! git -C "$SC_WT" merge "${opts[@]}" -m "sync: $SC_REMOTE/$SC_BRANCH をマージ ($(host_label))" "$SC_REMOTE_REF"; then
+        git -C "$SC_WT" merge --abort 2>/dev/null || true
+        die "satchel ブランチのマージに失敗しました"
       fi
-      log "リモートの $SS_BRANCH をマージしました"
+      log "リモートの $SC_BRANCH をマージしました"
     fi
   fi
 
-  if [ -n "${SS_MERGED_LIST+x}" ]; then
-    merged=$SS_MERGED_LIST
-    unset SS_MERGED_LIST
+  if [ -n "${SC_MERGED_LIST+x}" ]; then
+    merged=$SC_MERGED_LIST
+    unset SC_MERGED_LIST
   else
-    merged=$(read_list "$SS_WT/$SS_LIST_FILE")
+    merged=$(read_list "$SC_WT/$SC_LIST_FILE")
   fi
   local id
   while IFS= read -r id; do
@@ -454,14 +459,14 @@ do_sync() {
   printf '%s\n' "$merged" | restore_stash
   # マージ後の一覧で bundle を作り直す (自分側にしか無いスタッシュも含めるため)
   printf '%s\n' "$merged" | write_state "sync: 一覧を再構成 ($(host_label), $(now))"
-  git update-ref -d "$SS_IMPORT_REF" 2>/dev/null || true
+  git update-ref -d "$SC_IMPORT_REF" 2>/dev/null || true
 }
 
 do_push() {
   require_worktree
-  if git -C "$SS_WT" push -q "$SS_REMOTE" "refs/heads/$SS_BRANCH:refs/heads/$SS_BRANCH"; then
-    log "$SS_REMOTE の $SS_BRANCH にプッシュしました"
+  if git -C "$SC_WT" push -q "$SC_REMOTE" "refs/heads/$SC_BRANCH:refs/heads/$SC_BRANCH"; then
+    log "$SC_REMOTE の $SC_BRANCH にプッシュしました"
   else
-    die "プッシュできませんでした (他の環境が先にプッシュした場合は git backup をもう一度実行してください)"
+    die "プッシュできませんでした (他の環境が先にプッシュした場合は git satchel backup をもう一度実行してください)"
   fi
 }

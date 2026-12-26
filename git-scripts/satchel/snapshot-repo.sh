@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 内部用 (git backup から呼ばれる): カレントのリポジトリの「この環境にしか無いもの」を書き出す
+# 内部用 (git satchel backup から呼ばれる): カレントのリポジトリの「この環境にしか無いもの」を書き出す
 #   snapshot-repo.sh <出力先> <前回の出力先> <stash も含める 0|1>
 #
 # 出力先に作るもの:
@@ -11,19 +11,19 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 out=$1 prev=$2 with_stash=${3:-0}
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-mkdir -p "$out" "$SS_STATE_DIR"
+mkdir -p "$out" "$SC_STATE_DIR"
 cfg=$out/snapshot.gitconfig
 : >"$cfg"
-plist=$(mktemp "$SS_STATE_DIR/parents.XXXXXX")
+plist=$(mktemp "$SC_STATE_DIR/parents.XXXXXX")
 trap 'rm -f "$plist"' EXIT
 
-published=("--exclude=$SS_RESTORED_NS/*" --remotes)
+published=("--exclude=$SC_RESTORED_NS/*" --remotes)
 unpushed_count() { git rev-list --count "$1" --not "${published[@]}"; }
 
 # ---- ブランチ (未プッシュ・未 publish) -------------------------------------------
 while IFS=$'\t' read -r ref sha upstream; do
   name=${ref#refs/heads/}
-  case "$name" in "$SS_BRANCH") continue ;; esac
+  case "$name" in "$SC_BRANCH") continue ;; esac
   n=$(unpushed_count "$sha")
   git config -f "$cfg" "branch.$name.commit" "$sha"
   git config -f "$cfg" "branch.$name.unpushed" "$n"
@@ -37,7 +37,7 @@ done < <(git for-each-ref --format='%(refname)%09%(objectname)%09%(upstream)' re
 
 # ---- worktree ごとの未コミットの変更と submodule ------------------------------------
 while IFS=$'\t' read -r wt_path wt_head wt_branch; do
-  [ "$wt_branch" = "refs/heads/$SS_BRANCH" ] && continue
+  [ "$wt_branch" = "refs/heads/$SC_BRANCH" ] && continue
   [ -d "$wt_path" ] || { warn "worktree $wt_path が見つからないため省略します"; continue; }
   # submodule では worktree list が .git/modules/... を返すので、実際の作業ツリーに直す
   wt_path=$(git -C "$wt_path" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$wt_path")
@@ -95,18 +95,18 @@ parents=()   # mapfile は macOS の bash 3.2 に無いので while で読む
 while IFS= read -r line; do parents+=("$line"); done < <(awk 'NF && !seen[$0]++' "$plist")
 bundle=$out/snapshot.bundle
 if [ "${#parents[@]}" -eq 0 ]; then
-  git update-ref -d "$SS_SNAPSHOT_REF" 2>/dev/null || true
+  git update-ref -d "$SC_SNAPSHOT_REF" 2>/dev/null || true
   printf '# v2 git bundle\n\n' >"$bundle"
   exit 0
 fi
-snap=$(raw_commit "$(empty_tree)" "stash-sync snapshot" "${parents[@]}")
-git update-ref -m "stash-sync snapshot" "$SS_SNAPSHOT_REF" "$snap"
+snap=$(raw_commit "$(empty_tree)" "satchel snapshot" "${parents[@]}")
+git update-ref -m "satchel snapshot" "$SC_SNAPSHOT_REF" "$snap"
 git config -f "$cfg" snapshot.head "$snap"
 
 old=$(git config -f "$prev/snapshot.gitconfig" snapshot.head 2>/dev/null || true)
 if [ "$old" = "$snap" ] && [ -s "$prev/snapshot.bundle" ]; then
   cp -f "$prev/snapshot.bundle" "$bundle"   # 前回と同じ状態: bundle を作り直さない
 else
-  git bundle create -q "$bundle" "$SS_SNAPSHOT_REF" --not "${published[@]}" 2>/dev/null ||
+  git bundle create -q "$bundle" "$SC_SNAPSHOT_REF" --not "${published[@]}" 2>/dev/null ||
     die "$(git rev-parse --show-toplevel) の bundle を作れませんでした"
 fi

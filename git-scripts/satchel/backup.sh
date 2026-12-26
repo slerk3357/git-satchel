@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# git backup [--no-snapshot] [--no-push]
+# git satchel backup [--no-snapshot] [--no-push]
 #   1. sync (スタッシュ一覧を他の環境と統合)
-#   2. この環境の状態を manage-stash の hosts/<ホスト名>/ に書き出す
+#   2. この環境の状態を satchel ブランチの hosts/<ホスト名>/ に書き出す
 #      未プッシュのコミット・未 publish のブランチ・各 worktree の未コミットの変更 (ステージ済み・未ステージ・未追跡)
 #      submodule は worktrees/<id>/submodules/<パス>/ に入れ子で同じものを書き出す (submodule の stash も含む)
-#   3. manage-stash をプッシュ
+#   3. satchel ブランチをプッシュ
 #   作業ツリー・インデックス・ブランチ・スタッシュ一覧は変更しない
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+sc_check_remote
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 snapshot=1
@@ -25,18 +26,18 @@ do_sync
 
 if [ "$snapshot" = 1 ]; then
   host=$(host_label)
-  hostdir=$SS_WT/hosts/$(enc "$host")
-  new=$SS_STATE_DIR/snapshot-new
+  hostdir=$SC_WT/hosts/$(enc "$host")
+  new=$SC_STATE_DIR/snapshot-new
   rm -rf "$new"
   bash "$script_dir/snapshot-repo.sh" "$new" "$hostdir" 0
   git config -f "$new/snapshot.gitconfig" snapshot.host "$host"
   rm -rf "$hostdir"
-  mkdir -p "$SS_WT/hosts"
+  mkdir -p "$SC_WT/hosts"
   mv "$new" "$hostdir"
-  ensure_attributes "$SS_WT"
-  git -C "$SS_WT" add -A -- .gitattributes hosts
-  if ! git -C "$SS_WT" diff --cached --quiet; then
-    git -C "$SS_WT" commit -q -m "backup: $host ($(now))"
+  ensure_attributes "$SC_WT"
+  git -C "$SC_WT" add -A -- .gitattributes hosts
+  if ! git -C "$SC_WT" diff --cached --quiet; then
+    git -C "$SC_WT" commit -q -m "backup: $host ($(now))"
     log "この環境 ($host) の状態を保存しました"
   else
     log "前回のバックアップから変化はありません"

@@ -1,11 +1,14 @@
 # ~/.gitconfig に追記する内容 (bash install.sh を使えば自動で登録されます)
-# take-theirs はリポジトリごとに git stash-sync-init が自動で設定しますが、ここに書いておけば全リポジトリで有効です。
-[merge "take-theirs"]
-	name = Always take theirs (stash-sync bundle)
+# satchel-take-theirs はリポジトリごとに git satchel init が自動で設定しますが、ここに書いておけば全リポジトリで有効です。
+[merge "satchel-take-theirs"]
+	name = Always take theirs (satchel bundle)
 	driver = cp -f %B %A
 
+[satchel]
+	remote = <個人用リポジトリの URL>
+
 [alias]
-	stash-sync-init = "!bash ~/.git-scripts/stash-sync/init.sh"
-	sync = "!bash ~/.git-scripts/stash-sync/sync.sh"
-	backup = "!bash ~/.git-scripts/stash-sync/backup.sh"
-	stash-sync-restore = "!bash ~/.git-scripts/stash-sync/restore.sh"
+	satchel = "!bash ~/.git-scripts/satchel/satchel.sh"
+	# 短縮形 (同じ名前の別名を使っていなければ)
+	backup = "!git satchel backup"
+	sync = "!git satchel sync"

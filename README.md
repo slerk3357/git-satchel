@@ -1,6 +1,6 @@
-# stash-sync: まだ本リポジトリに入れられない分をまるごとバックアップする
+# satchel: まだ本リポジトリに入れられない分を、自分用にまるごとバックアップする
 
-本リポジトリにはまだコミット・プッシュできない分を、個人用の別リポジトリにまとめて保存し、ほかの PC で取り出せるようにするツールです。Gemini との 8 件の会話で決めた設計を土台にしています。
+本リポジトリにはまだコミット・プッシュできない分を、自分用の別リポジトリにまとめて保存し、ほかの PC で取り出せるようにする git のサブコマンド `git satchel` です。Gemini との 8 件の会話で決めた設計を土台にしています。
 
 ## バックアップするもの
 
@@ -16,7 +16,7 @@
 
 ## 保存のされ方
 
-バックアップ先リポジトリのブランチ `manage-stash-<名前>` (孤児ブランチ) に、次のファイルが入ります。
+バックアップ先リポジトリのブランチ `satchel-<名前>` (孤児ブランチ) に、次のファイルが入ります。
 
 ```
 .gitattributes
@@ -36,78 +36,87 @@ hosts/<PC名>/
 
 ## 動作環境
 
-- **Windows**: Git for Windows に付属の Git Bash (bash 5)。エイリアス経由なら PowerShell やコマンドプロンプトの `git backup` からも動きます。submodule の入れ子でパスが長くなるため、`git stash-sync-init` がそのリポジトリの `core.longpaths` を `true` にします。
+- **Windows**: Git for Windows に付属の Git Bash (bash 5)。git のエイリアスなので、PowerShell やコマンドプロンプトの `git satchel backup` からも動きます。submodule の入れ子でパスが長くなるため、`git satchel init` がそのリポジトリの `core.longpaths` を `true` にします。
 - **Linux (Debian 系)**: bash と git だけで動きます (既定の awk である mawk で確認済み)。
-- **macOS**: bash 3.2 と BSD 系のコマンドでも動くように書いています (GitHub Actions の macOS で 46 項目のテストが通っています)。
+- **macOS**: bash 3.2 と BSD 系のコマンドでも動くように書いています。
 - git 2.25 以降。Git 2.51 以降の `git stash export` / `import` とは形式を合わせています。
-- `.github/workflows/test.yml` を置いたリポジトリでは、GitHub Actions で Windows・Ubuntu・macOS の 3 つでテストが走ります。
+- GitHub Actions で Windows・Ubuntu・macOS の 3 つでテストが走ります (`.github/workflows/test.yml`)。
 
-## 入れ方 (Windows の Git Bash / Linux / macOS)
+## 入れ方 (PC ごとに 1 回)
 
-PC ごとに 1 回だけ実行します。local-sync を手元に置いておく必要はなく、入れたら消して構いません。
+このツールを置いた自分用のリポジトリを一時的に取り出して `install.sh` を実行します。取り出したものは、入れたら消して構いません。
 
 ```bash
-git clone --depth 1 https://github.com/slerk3357/local-sync.git ~/local-sync-tmp && bash ~/local-sync-tmp/install.sh && rm -rf ~/local-sync-tmp
+git clone --depth 1 <このリポジトリの URL> ~/satchel-tmp && bash ~/satchel-tmp/install.sh && rm -rf ~/satchel-tmp
 ```
 
-`~/.git-scripts/stash-sync/` にスクリプトをコピーし、`~/.gitconfig` にエイリアス (`git stash-sync-init` / `git sync` / `git backup` / `git stash-sync-restore`) とマージドライバ `take-theirs` を登録します。手で書く場合は `gitconfig.snippet` の内容を追記してください。スクリプトは LF 改行が必要です (同梱の `.gitattributes` で指定済み)。
+`install.sh` がすること:
+
+- `~/.git-scripts/satchel/` にスクリプトをコピーする
+- `git satchel` を登録する
+- 短縮形 `git backup` と `git sync` を登録する。ただし同じ名前の別名をすでに使っているときや、git-extras の `git sync` のような同じ名前のコマンドがあるときは登録しない
+- **取り出し元のリポジトリの origin を、バックアップ先 (`satchel.remote`) として全体の設定に書き込む**。つまり、このツールを置いたリポジトリがそのままバックアップ先になります
+- マージドライバ `satchel-take-theirs` を登録する
+
+手で設定する場合は `gitconfig.snippet` の内容を `~/.gitconfig` に追記してください。スクリプトは LF 改行が必要です (同梱の `.gitattributes` で指定済み)。
 
 ## 使い始める (リポジトリごと・PC ごとに 1 回)
 
 ```bash
-git stash-sync-init
+git satchel init
 ```
 
-設定は要りません。バックアップ先は既定で `https://github.com/slerk3357/local-sync.git` になり、ブランチ名は origin の URL から `manage-stash-<持ち主>-<リポジトリ名>` を自動で作ります。たとえば `https://github.com/slerk3357/fish-lang.git` も `git@github.com:slerk3357/fish-lang.git` も `manage-stash-slerk3357-fish-lang` です。1 つの local-sync に複数のリポジトリが入り、submodule は親と一緒に保存されます。
+設定は要りません。ブランチ名は origin の URL から `satchel-<持ち主>-<リポジトリ名>` を自動で作ります。たとえば `https://github.com/you/app.git` も `git@github.com:you/app.git` も `satchel-you-app` です。1 つのバックアップ先に複数のリポジトリが入り、submodule は親と一緒に保存されます。
 
 このツールは本リポジトリに入れられない分を退避するためのものなので、バックアップ先が本リポジトリ (origin) と同じ URL になっていると、何もせずにエラーで止まります。
 
-別の場所に保存したいときだけ、先に設定します。
+そのリポジトリだけ別の場所に保存したいときは、先に設定します。
 
 ```bash
-git config stashsync.remote <リモート名か URL>
-git config stashsync.branch manage-stash-<名前>    # 自動の名前を変えたいとき
+git config satchel.remote <リモート名か URL>
+git config satchel.branch satchel-<名前>    # 自動の名前を変えたいとき
 ```
 
-ブランチ名は `manage-stash-<名前>` のようにハイフンでつないでください (`manage-stash/<名前>` は `manage-stash` と同時に作れません)。
+ブランチ名は `satchel-<名前>` のようにハイフンでつないでください (`satchel/<名前>` は `satchel` という名前のブランチと同時に作れません)。
 
 ## 普段の操作
 
-| コマンド | すること |
-| --- | --- |
-| `git backup` | stash 一覧を他の PC と統合 → この PC の状態を保存 → プッシュ |
-| `git backup --no-snapshot` | stash 一覧の同期とプッシュだけ |
-| `git backup --no-push` | プッシュしない |
-| `git sync` | stash 一覧を他の PC と統合するだけ (プッシュしない) |
+| コマンド | 短縮形 | すること |
+| --- | --- | --- |
+| `git satchel backup` | `git backup` | stash 一覧を他の PC と統合 → この PC の状態を保存 → プッシュ |
+| `git satchel backup --no-snapshot` | | stash 一覧の同期とプッシュだけ |
+| `git satchel backup --no-push` | | プッシュしない |
+| `git satchel sync` | `git sync` | stash 一覧を他の PC と統合するだけ (プッシュしない) |
+| `git satchel help` | | 使い方を表示 |
 
 ## 別の PC で取り出す
 
 ```bash
 git fetch                              # 前提となる本リポジトリのコミットを取得
 git submodule update --init --recursive
-git stash-sync-restore                 # バックアップのある PC の一覧
-git stash-sync-restore <PC名>          # その PC の状態を取り込む
+git satchel restore                     # バックアップのある PC の一覧
+git satchel restore <PC名>              # その PC の状態を取り込む
 ```
 
 取り込むと、次のように見えるようになります。ローカルのブランチや作業ツリーは変わりません。
 
-- ブランチ: `stash-sync/<PC名>/<ブランチ>` (`git branch -r` で一覧)。続きをするなら `git switch -c <名前> stash-sync/<PC名>/<ブランチ>`
-- 未コミットの変更: `refs/stash-sync/hosts/<PC名>/worktrees/<worktree>`。表示されるコマンド (`git checkout <元のコミット> && git stash apply --index <ref>`) で戻せます。main の worktree は `@main` です
+- ブランチ: `satchel/<PC名>/<ブランチ>` (`git branch -r` で一覧)。続きをするなら `git switch -c <名前> satchel/<PC名>/<ブランチ>`
+- 未コミットの変更: `refs/satchel/hosts/<PC名>/worktrees/<worktree>`。表示されるコマンド (`git checkout <元のコミット> && git stash apply --index <ref>`) で戻せます。main の worktree は `@main` です
 - submodule: この PC で初期化済みの同じパスの submodule に、同じように取り込みます。submodule の stash は、まだ無いものだけ stash 一覧に追加します
 
 ## 設定
 
 | 設定 | 既定 | 意味 |
 | --- | --- | --- |
-| `stashsync.remote` | `https://github.com/slerk3357/local-sync.git` | バックアップ先。リモート名か URL。本リポジトリ (origin) と同じものは使えない |
-| `stashsync.branch` | `manage-stash-<持ち主>-<リポジトリ名>` | バックアップ先のブランチ名。origin が無ければ `manage-stash-<フォルダ名>` |
-| `stashsync.baseExclude` | `remotes` | stash の bundle から除くコミット。`all` にすると手元のどの ref にあるコミットも除く (小さくなるが、受け取る側に同じコミットが必要) |
+| `satchel.remote` | install 時の取り出し元の origin | バックアップ先。リモート名か URL。本リポジトリ (origin) と同じものは使えない |
+| `satchel.branch` | `satchel-<持ち主>-<リポジトリ名>` | バックアップ先のブランチ名。origin が無ければ `satchel-<フォルダ名>` |
+| `satchel.baseExclude` | `remotes` | stash の bundle から除くコミット。`all` にすると手元のどの ref にあるコミットも除く (小さくなるが、受け取る側に同じコミットが必要) |
 
-PC 名は環境変数 `HOSTNAME` (無ければ `hostname`) です。
+リポジトリごとの設定が全体の設定より優先されます。PC 名は環境変数 `HOSTNAME` (無ければ `hostname`) です。
 
 ## 消えたときの戻し方
 
-- stash 一覧を置き換える直前の状態は `refs/stash-sync/previous-stashes` と `.git/stash-sync/previous-stash-list.txt` に残ります。
+- stash 一覧を置き換える直前の状態は `refs/satchel/previous-stashes` と `.git/satchel/previous-stash-list.txt` に残ります。
 - バックアップ先ブランチの履歴に、過去のすべての状態が残っています。
 
 ## 会話の設計から直したところ
@@ -125,7 +134,7 @@ PC 名は環境変数 `HOSTNAME` (無ければ `hostname`) です。
 bash test/run-tests.sh
 ```
 
-一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、46 項目を確かめます (実際のリポジトリやネットワークには触れません)。
+一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、52 項目を確かめます (実際のリポジトリやネットワークには触れません)。
 
 ## まだ試せていないこと
 
