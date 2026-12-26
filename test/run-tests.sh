@@ -246,7 +246,7 @@ mv "$WORK/A2" "$WORK/A2-moved"
 HOSTNAME=machineA git satchel init >/dev/null 2>"$WORK/err"
 check "前の clone が無くなっていれば引き継ぐ" grep -q '引き継ぎます' "$WORK/err"
 HOSTNAME=machineA git satchel backup >/dev/null 2>&1
-check "引き継いだあとは保存できる" [ "$(cfgget machineA-2 snapshot.gitdir)" = "$(cd "$(git rev-parse --git-common-dir)" && pwd)" ]
+check "引き継いだあとは保存できる" [ "$(cfgget machineA-2 snapshot.cloneid)" = "$(cat .git/satchel/clone-id)" ]
 
 echo
 echo "すべて成功 ($pass 項目)"
