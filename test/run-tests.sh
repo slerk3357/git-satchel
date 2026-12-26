@@ -42,7 +42,8 @@ git -C "$WORK/toolsrc" remote add origin "$WORK/backup.git"
 bash "$WORK/toolsrc/install.sh" >"$WORK/install.log"
 # Windows では git が /tmp/... を C:/... に直して保存するので、git が保存した値どうしで比べる
 BK_URL=$(git -C "$WORK/toolsrc" config remote.origin.url)
-check "取り出し元の origin がバックアップ先になる" [ "$(git config --global satchel.remote)" = "$BK_URL" ]
+check "取り出し元の origin がバックアップ先 backup になる" [ "$(git config --global satchel-remote.backup.url)" = "$BK_URL" ]
+check "git satchel remote -v に backup が既定として出る" bash -c 'git satchel remote -v | grep -q "^backup	.*(既定)"'
 check "git satchel が使える" bash -c 'git satchel help | grep -q "git satchel"'
 check "知らないサブコマンドはエラーになる" bash -c '! git satchel nope 2>/dev/null'
 check "短縮形 git backup が登録される" [ "$(git config --global alias.backup)" = '!git satchel backup' ]
@@ -194,7 +195,6 @@ git init -q --bare "$WORK/other-origin.git"
 git clone -q "$WORK/other-origin.git" "$WORK/D" 2>/dev/null
 cd "$WORK/D"
 echo x >x.txt && git add x.txt && git commit -qm init && git push -q origin main
-git remote add backup "$WORK/backup.git"
 git config satchel.remote backup
 git config satchel.branch satchel-other
 echo wip >>x.txt
@@ -208,7 +208,7 @@ before_refs=$(git -C "$WORK/other-origin.git" for-each-ref)
 git config satchel.remote origin
 if HOSTNAME=machineD git satchel backup >/dev/null 2>"$WORK/err"; then fail "origin をバックアップ先にできてしまった"; fi
 check "バックアップ先が origin なら止まる" grep -q '本リポジトリ (origin) と同じ' "$WORK/err"
-git remote add same "$WORK/other-origin.git/"
+git satchel remote add same "$WORK/other-origin.git/" >/dev/null
 git config satchel.remote same
 if HOSTNAME=machineD git satchel backup >/dev/null 2>"$WORK/err"; then fail "origin と同じ URL をバックアップ先にできてしまった"; fi
 check "別名でも origin と同じ URL なら止まる" grep -q '本リポジトリ (origin) と同じ' "$WORK/err"
@@ -247,6 +247,39 @@ HOSTNAME=machineA git satchel init >/dev/null 2>"$WORK/err"
 check "前の clone が無くなっていれば引き継ぐ" grep -q '引き継ぎます' "$WORK/err"
 HOSTNAME=machineA git satchel backup >/dev/null 2>&1
 check "引き継いだあとは保存できる" [ "$(cfgget machineA-2 snapshot.cloneid)" = "$(cat .git/satchel/clone-id)" ]
+
+echo "== 11. 複数のバックアップ先を名前で管理する (git satchel remote / init -r)"
+git init -q --bare "$WORK/work.git"
+git satchel remote add work "$WORK/work.git" >/dev/null
+check "remote add で追加され一覧に出る" bash -c 'git satchel remote | grep -qx work'
+check "同じ名前は追加できない" bash -c '! git satchel remote add work x 2>/dev/null'
+check "おかしな名前は追加できない" bash -c '! git satchel remote add "a b" x 2>/dev/null'
+setup_machine F
+cd "$WORK/F"
+git config --unset satchel.branch
+echo f-wip >>a.txt
+if HOSTNAME=machineF git satchel init -r nothing >/dev/null 2>"$WORK/err"; then fail "無いバックアップ先で init できてしまった"; fi
+check "無いバックアップ先を指定するとエラー" grep -q 'nothing がありません' "$WORK/err"
+HOSTNAME=machineF git satchel init -r work >/dev/null
+check "init -r で選んだ名前が記録される" [ "$(git config --local satchel.remote)" = work ]
+HOSTNAME=machineF git satchel backup >/dev/null
+br=$(git -C "$WORK/work.git" for-each-ref --format='%(refname:short)' refs/heads)
+check "選んだバックアップ先に保存される" [ -n "$br" ]
+check "既定の backup には保存されない" bash -c "! git -C '$WORK/backup.git' rev-parse -q --verify 'refs/heads/$br'"
+git satchel remote rename work work2 >/dev/null 2>&1
+check "rename でこのリポジトリの記録も変わる" [ "$(git config --local satchel.remote)" = work2 ]
+check "rename 後も保存できる" bash -c 'HOSTNAME=machineF git satchel backup >/dev/null 2>&1'
+git satchel remote set-url work2 "$WORK/work.git/" >/dev/null
+check "get-url で URL が分かる" [ "$(git satchel remote get-url work2)" = "$(git config --global satchel-remote.work2.url)" ]
+git satchel remote set-default work2 >/dev/null
+setup_machine G
+cd "$WORK/G"
+HOSTNAME=machineG git satchel init >/dev/null
+check "省略時は既定のバックアップ先が使われ、記録される" [ "$(git config --local satchel.remote)" = work2 ]
+git satchel remote set-default backup >/dev/null
+git satchel remote remove same >/dev/null 2>&1
+check "remove で一覧から消える" bash -c '! git satchel remote | grep -qx same'
+check "--backup-remote の長い形も使える" bash -c 'cd "$1" && HOSTNAME=machineG git satchel init --backup-remote backup >/dev/null && [ "$(git config --local satchel.remote)" = backup ]' _ "$WORK/G"
 
 echo
 echo "すべて成功 ($pass 項目)"

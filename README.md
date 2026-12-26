@@ -55,7 +55,7 @@ git clone --depth 1 <このリポジトリの URL> ~/.git-satchel-tmp && bash ~/
 - `~/.git-scripts/satchel/` にスクリプトをコピーする
 - `git satchel` を登録する
 - 短縮形 `git backup` と `git sync` を登録する。ただし同じ名前の別名をすでに使っているときや、git-extras の `git sync` のような同じ名前のコマンドがあるときは登録しない
-- **取り出し元のリポジトリの origin を、バックアップ先 (`satchel.remote`) として全体の設定に書き込む**。つまり、このツールを置いたリポジトリがそのままバックアップ先になります
+- **取り出し元のリポジトリの origin を、バックアップ先 `backup` として登録する**。`backup` は既定のバックアップ先なので、このツールを置いたリポジトリがそのままバックアップ先になります
 - マージドライバ `satchel-take-theirs` を登録する
 
 手で設定する場合は `gitconfig.snippet` の内容を `~/.gitconfig` に追記してください。スクリプトは LF 改行が必要です (同梱の `.gitattributes` で指定済み)。
@@ -63,18 +63,20 @@ git clone --depth 1 <このリポジトリの URL> ~/.git-satchel-tmp && bash ~/
 ## 使い始める (リポジトリごと・PC ごとに 1 回)
 
 ```bash
-git satchel init
+git satchel init                       # 既定のバックアップ先 (最初は backup) に保存する
+git satchel init -r <名前>             # バックアップ先を名前で選ぶ (--backup-remote <名前> と同じ)
 ```
 
-設定は要りません。ブランチ名は origin の URL から `satchel-<持ち主>-<リポジトリ名>` を自動で作ります。たとえば `https://github.com/you/app.git` も `git@github.com:you/app.git` も `satchel-you-app` です。1 つのバックアップ先に複数のリポジトリが入り、submodule は親と一緒に保存されます。
+使ったバックアップ先の名前は、そのリポジトリの `satchel.remote` に記録されます。あとから `git satchel init -r <名前>` で変えられます。
+
+ほかの設定は要りません。ブランチ名は origin の URL から `satchel-<持ち主>-<リポジトリ名>` を自動で作ります。たとえば `https://github.com/you/app.git` も `git@github.com:you/app.git` も `satchel-you-app` です。1 つのバックアップ先に複数のリポジトリが入り、submodule は親と一緒に保存されます。
 
 このツールは本リポジトリに入れられない分を退避するためのものなので、バックアップ先が本リポジトリ (origin) と同じ URL になっていると、何もせずにエラーで止まります。
 
-そのリポジトリだけ別の場所に保存したいときは、先に設定します。
+ブランチ名を自動の名前から変えたいときは、先に設定します。
 
 ```bash
-git config satchel.remote <リモート名か URL>
-git config satchel.branch satchel-<名前>    # 自動の名前を変えたいとき
+git config satchel.branch satchel-<名前>
 ```
 
 ブランチ名は `satchel-<名前>` のようにハイフンでつないでください (`satchel/<名前>` は `satchel` という名前のブランチと同時に作れません)。
@@ -87,7 +89,21 @@ git config satchel.branch satchel-<名前>    # 自動の名前を変えたい�
 | `git satchel backup --no-snapshot` | | stash 一覧の同期とプッシュだけ |
 | `git satchel backup --no-push` | | プッシュしない |
 | `git satchel sync` | `git sync` | stash 一覧を他の PC と統合するだけ (プッシュしない) |
+| `git satchel remote` | | バックアップ先の一覧と管理 (下を参照) |
 | `git satchel help` | | 使い方を表示 |
+
+## バックアップ先を管理する
+
+バックアップ先は複数持てます。`git remote` と同じように、名前と URL で管理します。設定は全体 (`~/.gitconfig`) に置かれ、すべてのリポジトリで共通です。
+
+| コマンド | すること |
+| --- | --- |
+| `git satchel remote` / `-v` | 一覧 (`-v` で URL も)。既定のものに「(既定)」と付く |
+| `git satchel remote add <名前> <URL>` | 追加する |
+| `git satchel remote rename <古い名前> <新しい名前>` | 名前を変える (いるリポジトリの記録も変える。ほかのリポジトリは `init -r` で付け直す) |
+| `git satchel remote remove <名前>` | 外す (バックアップ先のリポジトリの中身は消えない) |
+| `git satchel remote get-url <名前>` / `set-url <名前> <URL>` | URL を見る・変える |
+| `git satchel remote set-default <名前>` | 既定のバックアップ先を変える (これから `init` するリポジトリで使われる) |
 
 ## 別の PC で取り出す
 
@@ -108,7 +124,9 @@ git satchel restore <PC名>              # その PC の状態を取り込む
 
 | 設定 | 既定 | 意味 |
 | --- | --- | --- |
-| `satchel.remote` | install 時の取り出し元の origin | バックアップ先。リモート名か URL。本リポジトリ (origin) と同じものは使えない |
+| `satchel-remote.<名前>.url` | install 時に `backup` を登録 | バックアップ先リポジトリの URL。`git satchel remote` で管理する |
+| `satchel.defaultRemote` | `backup` | 既定のバックアップ先の名前 |
+| `satchel.remote` | `git satchel init` が記録 | このリポジトリが使うバックアップ先の名前。本リポジトリ (origin) と同じ URL のものは使えない |
 | `satchel.branch` | `satchel-<持ち主>-<リポジトリ名>` | バックアップ先のブランチ名。origin が無ければ `satchel-<フォルダ名>` |
 | `satchel.host` | 環境変数 `HOSTNAME`、無ければ `hostname` | この PC の名前。`hosts/<PC名>/` に使う |
 | `satchel.baseExclude` | `remotes` | stash の bundle から除くコミット。`all` にすると手元のどの ref にあるコミットも除く (小さくなるが、受け取る側に同じコミットが必要) |
@@ -140,7 +158,7 @@ PC 名は `satchel.host` の設定、環境変数 `HOSTNAME`、`hostname` コマ
 bash test/run-tests.sh
 ```
 
-一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、61 項目を確かめます (実際のリポジトリやネットワークには触れません)。
+一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、75 項目を確かめます (実際のリポジトリやネットワークには触れません)。
 
 ## まだ試せていないこと
 

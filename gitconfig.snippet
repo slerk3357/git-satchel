@@ -4,8 +4,11 @@
 	name = Always take theirs (satchel bundle)
 	driver = cp -f %B %A
 
+[satchel-remote "backup"]
+	url = <個人用リポジトリの URL>
+
 [satchel]
-	remote = <個人用リポジトリの URL>
+	defaultRemote = backup
 
 [alias]
 	satchel = "!bash ~/.git-scripts/satchel/satchel.sh"

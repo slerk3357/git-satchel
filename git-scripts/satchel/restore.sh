@@ -16,7 +16,7 @@ elif git rev-parse -q --verify "refs/heads/$SC_BRANCH" >/dev/null; then
   src=refs/heads/$SC_BRANCH
   warn "リモートを読めないため、手元の $SC_BRANCH から復元します"
 else
-  die "$SC_BRANCH がありません。git satchel init を実行するか、satchel.remote を確認してください"
+  die "$SC_BRANCH がありません。git satchel init を実行するか、git satchel remote -v でバックアップ先を確認してください"
 fi
 top=$(git rev-parse --show-toplevel)
 

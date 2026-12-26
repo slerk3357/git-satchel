@@ -17,8 +17,11 @@ die()  { printf '%s エラー: %s\n' "$SC_LOG_PREFIX" "$*" >&2; exit 1; }
 git rev-parse --git-dir >/dev/null 2>&1 || die "git リポジトリの中で実行してください"
 
 # ---- 設定 (git config で変更可。リポジトリごとの設定が全体の設定より優先) ----------------
-# バックアップ先 satchel.remote (リモート名か URL): install.sh が、install.sh を取り出したリポジトリの
-# origin を全体の設定 (git config --global) に書き込む
+# バックアップ先: git remote と同じように名前と URL で管理する (git satchel remote で確認・変更)
+#   satchel-remote.<名前>.url : バックアップ先リポジトリの URL (全体の設定に置く)
+#   satchel.defaultRemote     : 既定のバックアップ先の名前 (無ければ backup)
+#   satchel.remote            : このリポジトリが使うバックアップ先の名前 (git satchel init が記録する)
+# install.sh は、install.sh を取り出したリポジトリの origin を backup という名前で登録する
 
 # 既定のブランチ名: satchel-<持ち主>-<リポジトリ名>
 # (1 つのバックアップ先に複数のリポジトリをまとめるので、origin の URL からリポジトリごとの名前を作る。
@@ -37,7 +40,17 @@ sc_default_branch() {
   printf 'satchel-%s\n' "${name:-repo}"
 }
 SC_BRANCH=$(git config --get satchel.branch || sc_default_branch)
-SC_REMOTE=$(git config --get satchel.remote || true)
+sc_default_remote() { git config --get satchel.defaultRemote 2>/dev/null || echo backup; }
+# SC_REMOTE_NAME (名前) と SC_REMOTE (URL) を設定から決める。
+# satchel.remote に名前でなく URL やパスが直接書かれていれば、それをそのまま使う
+sc_load_remote() {
+  SC_REMOTE_NAME=$(git config --get satchel.remote 2>/dev/null || sc_default_remote)
+  SC_REMOTE=$(git config --get "satchel-remote.$SC_REMOTE_NAME.url" 2>/dev/null || true)
+  if [ -z "$SC_REMOTE" ]; then
+    case "$SC_REMOTE_NAME" in */* | *:* | *\\*) SC_REMOTE=$SC_REMOTE_NAME ;; esac
+  fi
+}
+sc_load_remote
 
 # このツールは「本リポジトリにプッシュできない分」の退避用なので、バックアップ先が本リポジトリ (origin) と
 # 同じなら止める。https / ssh / 末尾の .git や / の違いは同じものとして比べる
@@ -47,17 +60,16 @@ sc_norm_url() {
   u=${u#*@}; u=${u%/}; u=${u%.git}
   printf '%s\n' "$u" | tr 'A-Z' 'a-z'
 }
-sc_remote_url() { # リモート名なら設定の URL、それ以外 (URL やパス) はそのまま
-  git config --get "remote.$1.pushurl" 2>/dev/null || git config --get "remote.$1.url" 2>/dev/null || printf '%s\n' "$1"
-}
 # バックアップ先を使うコマンド (init / sync / backup / restore) の最初に呼ぶ
 sc_check_remote() {
   local origin_url
-  [ -n "$SC_REMOTE" ] || die "バックアップ先が決まっていません。install.sh を実行し直すか、git config --global satchel.remote <URL> で指定してください"
   origin_url=$(git config --get remote.origin.url 2>/dev/null || true)
-  if [ "$SC_REMOTE" = origin ] ||
-     { [ -n "$origin_url" ] && [ "$(sc_norm_url "$(sc_remote_url "$SC_REMOTE")")" = "$(sc_norm_url "$origin_url")" ]; }; then
-    die "バックアップ先 ($SC_REMOTE) が本リポジトリ (origin) と同じです。git config satchel.remote で別のリポジトリを指定してください"
+  if [ "$SC_REMOTE_NAME" = origin ] && [ -z "$SC_REMOTE" ]; then
+    die "バックアップ先 (origin) が本リポジトリ (origin) と同じです。git satchel init -r <バックアップ先の名前> で別のリポジトリを指定してください"
+  fi
+  [ -n "$SC_REMOTE" ] || die "バックアップ先 $SC_REMOTE_NAME がありません。git satchel remote -v で確認し、git satchel remote add $SC_REMOTE_NAME <URL> で追加してください"
+  if [ -n "$origin_url" ] && [ "$(sc_norm_url "$SC_REMOTE")" = "$(sc_norm_url "$origin_url")" ]; then
+    die "バックアップ先 $SC_REMOTE_NAME ($SC_REMOTE) が本リポジトリ (origin) と同じです。git satchel init -r <バックアップ先の名前> で別のリポジトリを指定してください"
   fi
 }
 # スタッシュの bundle からベースとして除外する範囲:
@@ -362,8 +374,8 @@ fetch_remote_branch() { # 成功時 0, リモートに無い/接続不可なら 
   remote_branch_exists || rc=$?
   case $rc in
     0) git fetch -q --no-tags --no-recurse-submodules "$SC_REMOTE" "+refs/heads/$SC_BRANCH:$SC_REMOTE_REF" ;;
-    1) log "リモート $SC_REMOTE に $SC_BRANCH はまだありません"; return 1 ;;
-    *) warn "リモート $SC_REMOTE に接続できません。ローカルだけで処理します"; return 1 ;;
+    1) log "バックアップ先 $SC_REMOTE_NAME に $SC_BRANCH はまだありません"; return 1 ;;
+    *) warn "バックアップ先 $SC_REMOTE_NAME ($SC_REMOTE) に接続できません。ローカルだけで処理します"; return 1 ;;
   esac
 }
 
@@ -477,7 +489,7 @@ do_sync() {
 
       local -a opts=(--no-edit -q)
       git -C "$SC_WT" merge-base HEAD "$SC_REMOTE_REF" >/dev/null 2>&1 || opts+=(--allow-unrelated-histories)
-      if ! git -C "$SC_WT" merge "${opts[@]}" -m "sync: $SC_REMOTE/$SC_BRANCH をマージ ($(host_label))" "$SC_REMOTE_REF"; then
+      if ! git -C "$SC_WT" merge "${opts[@]}" -m "sync: $SC_REMOTE_NAME/$SC_BRANCH をマージ ($(host_label))" "$SC_REMOTE_REF"; then
         git -C "$SC_WT" merge --abort 2>/dev/null || true
         die "satchel ブランチのマージに失敗しました"
       fi
@@ -506,7 +518,7 @@ do_sync() {
 do_push() {
   require_worktree
   if git -C "$SC_WT" push -q "$SC_REMOTE" "refs/heads/$SC_BRANCH:refs/heads/$SC_BRANCH"; then
-    log "$SC_REMOTE の $SC_BRANCH にプッシュしました"
+    log "バックアップ先 $SC_REMOTE_NAME の $SC_BRANCH にプッシュしました"
   else
     die "プッシュできませんでした (他の環境が先にプッシュした場合は git satchel backup をもう一度実行してください)"
   fi

@@ -3,7 +3,31 @@
 #   - バックアップ用の satchel ブランチ (孤児ブランチ) を用意する。リモートにあればそれを使う
 #   - <.git>/satchel/worktree に worktree として展開する (作業ツリーを汚さない)
 #   - リモートにあるスタッシュとローカルのスタッシュを合わせて refs/stash を作り直す
+#   git satchel init [-r <名前> | --backup-remote <名前>]
+#     バックアップ先を名前で指定する (git satchel remote で登録したもの)。省略すると既定のバックアップ先。
+#     使ったバックアップ先の名前は、このリポジトリの satchel.remote に記録する
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+want=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -r | --backup-remote) [ $# -ge 2 ] || die "$1 にはバックアップ先の名前が必要です"; want=$2; shift 2 ;;
+    --backup-remote=*) want=${1#*=}; shift ;;
+    -h | --help) sed -n '2,9p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    *) die "不明な引数: $1" ;;
+  esac
+done
+if [ -n "$want" ]; then
+  git config --get "satchel-remote.$want.url" >/dev/null ||
+    die "バックアップ先 $want がありません。git satchel remote -v で確認し、git satchel remote add $want <URL> で追加してください"
+  old=$(git config --local --get satchel.remote || true)
+  git config --local satchel.remote "$want"
+  sc_load_remote
+  [ -z "$old" ] || [ "$old" = "$want" ] || log "バックアップ先を $old から $want に変えました (次の backup から $want に保存します)"
+elif ! git config --local --get satchel.remote >/dev/null; then
+  git config --local satchel.remote "$SC_REMOTE_NAME"
+fi
+log "バックアップ先: $SC_REMOTE_NAME ($SC_REMOTE)"
 sc_check_remote
 sc_check_host_owner
 

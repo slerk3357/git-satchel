@@ -33,13 +33,20 @@ for sub in backup sync; do
   fi
 done
 
+# この install.sh を取り出したリポジトリの origin を、バックアップ先 backup として登録する
 remote=$(git -C "$here" config --get remote.origin.url 2>/dev/null || true)
 if [ -n "$remote" ]; then
-  git config --global satchel.remote "$remote"
-  echo "バックアップ先: $remote"
-elif current=$(git config --global --get satchel.remote); then
-  echo "バックアップ先: $current (前回の設定のまま)"
+  old=$(git config --global --get satchel-remote.backup.url || true)
+  git config --global satchel-remote.backup.url "$remote"
+  if [ -n "$old" ] && [ "$old" != "$remote" ]; then
+    echo "バックアップ先 backup の URL を変えました: $old → $remote"
+  else
+    echo "バックアップ先 backup: $remote"
+  fi
+elif current=$(git config --global --get satchel-remote.backup.url); then
+  echo "バックアップ先 backup: $current (前回の設定のまま)"
 else
-  echo "バックアップ先を決められませんでした。git config --global satchel.remote <個人用リポジトリの URL> で指定してください"
+  echo "バックアップ先を決められませんでした。git satchel remote add backup <個人用リポジトリの URL> で登録してください"
 fi
+echo "既定のバックアップ先: $(git config --global --get satchel.defaultRemote || echo backup) (git satchel remote -v で一覧)"
 echo "使うリポジトリで: git satchel init"
