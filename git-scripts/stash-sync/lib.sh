@@ -17,8 +17,44 @@ die()  { printf '%s エラー: %s\n' "$SS_LOG_PREFIX" "$*" >&2; exit 1; }
 git rev-parse --git-dir >/dev/null 2>&1 || die "git リポジトリの中で実行してください"
 
 # ---- 設定 (リポジトリごとに git config で変更可) ---------------------------------
-SS_BRANCH=$(git config --get stashsync.branch || echo manage-stash)
-SS_REMOTE=$(git config --get stashsync.remote || echo origin)
+# 既定のバックアップ先 (リモート名のほか URL もそのまま書ける)
+SS_DEFAULT_REMOTE=https://github.com/slerk3357/local-sync.git
+
+# 既定のブランチ名: manage-stash-<持ち主>-<リポジトリ名>
+# (1 つのバックアップ先に複数のリポジトリをまとめるので、origin の URL からリポジトリごとの名前を作る。
+#  https://github.com/o/r.git も git@github.com:o/r.git も manage-stash-o-r になる。origin が無ければフォルダ名)
+ss_default_branch() {
+  local url s repo rest owner name
+  url=$(git config --get remote.origin.url 2>/dev/null || true)
+  if [ -n "$url" ]; then
+    s=${url//\\//}; s=${s%/}; s=${s%.git}; s=${s//:/\/}
+    repo=${s##*/}; rest=${s%/*}; owner=${rest##*/}
+    if [ -n "$owner" ] && [ "$rest" != "$s" ]; then name=$owner-$repo; else name=$repo; fi
+  else
+    name=$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")
+  fi
+  name=$(printf '%s' "$name" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9._-' '-')
+  printf 'manage-stash-%s\n' "${name:-repo}"
+}
+SS_BRANCH=$(git config --get stashsync.branch || ss_default_branch)
+SS_REMOTE=$(git config --get stashsync.remote || echo "$SS_DEFAULT_REMOTE")
+
+# このツールは「本リポジトリにプッシュできない分」の退避用なので、バックアップ先が本リポジトリ (origin) と
+# 同じなら止める。https / ssh / 末尾の .git や / の違いは同じものとして比べる
+ss_norm_url() {
+  local u=${1//\\//}
+  case "$u" in *://*) u=${u#*://} ;; *@*:*) u=${u#*@}; u=${u/://} ;; esac
+  u=${u#*@}; u=${u%/}; u=${u%.git}
+  printf '%s\n' "$u" | tr 'A-Z' 'a-z'
+}
+ss_remote_url() { # リモート名なら設定の URL、それ以外 (URL やパス) はそのまま
+  git config --get "remote.$1.pushurl" 2>/dev/null || git config --get "remote.$1.url" 2>/dev/null || printf '%s\n' "$1"
+}
+ss_origin_url=$(git config --get remote.origin.url 2>/dev/null || true)
+if [ "$SS_REMOTE" = origin ] ||
+   { [ -n "$ss_origin_url" ] && [ "$(ss_norm_url "$(ss_remote_url "$SS_REMOTE")")" = "$(ss_norm_url "$ss_origin_url")" ]; }; then
+  die "バックアップ先 ($SS_REMOTE) が本リポジトリ (origin) と同じです。git config stashsync.remote で別のリポジトリを指定してください"
+fi
 # スタッシュの bundle からベースとして除外する範囲:
 #   remotes (既定): リモート追跡ブランチにあるコミットだけ除外 (未プッシュのコミットの上のスタッシュも丸ごと届く)
 #   all           : 手元のどこかの ref にあるコミットはすべて除外 (bundle は小さいが、受け取る側に同じコミットが必要)

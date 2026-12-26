@@ -38,7 +38,7 @@ hosts/<PC名>/
 
 - **Windows**: Git for Windows に付属の Git Bash (bash 5)。エイリアス経由なら PowerShell やコマンドプロンプトの `git backup` からも動きます。submodule の入れ子でパスが長くなるため、`git stash-sync-init` がそのリポジトリの `core.longpaths` を `true` にします。
 - **Linux (Debian 系)**: bash と git だけで動きます (既定の awk である mawk で確認済み)。
-- **macOS**: bash 3.2 と BSD 系のコマンドでも動くように書いています (GitHub Actions の macOS で 41 項目のテストが通っています)。
+- **macOS**: bash 3.2 と BSD 系のコマンドでも動くように書いています (GitHub Actions の macOS で 46 項目のテストが通っています)。
 - git 2.25 以降。Git 2.51 以降の `git stash export` / `import` とは形式を合わせています。
 - `.github/workflows/test.yml` を置いたリポジトリでは、GitHub Actions で Windows・Ubuntu・macOS の 3 つでテストが走ります。
 
@@ -53,13 +53,21 @@ bash install.sh
 ## 使い始める (リポジトリごと・PC ごとに 1 回)
 
 ```bash
-git remote add backup https://github.com/slerk3357/local-sync.git
-git config stashsync.remote backup
-git config stashsync.branch manage-stash-<リポジトリ名>
 git stash-sync-init
 ```
 
-1 つの個人用リポジトリに複数のリポジトリを入れられます。ブランチ名は `manage-stash-<名前>` のようにハイフンでつないでください (`manage-stash/<名前>` は `manage-stash` と同時に作れません)。submodule には設定不要で、親と一緒に保存されます。
+設定は要りません。バックアップ先は既定で `https://github.com/slerk3357/local-sync.git` になり、ブランチ名は origin の URL から `manage-stash-<持ち主>-<リポジトリ名>` を自動で作ります。たとえば `https://github.com/slerk3357/fish-lang.git` も `git@github.com:slerk3357/fish-lang.git` も `manage-stash-slerk3357-fish-lang` です。1 つの local-sync に複数のリポジトリが入り、submodule は親と一緒に保存されます。
+
+このツールは本リポジトリに入れられない分を退避するためのものなので、バックアップ先が本リポジトリ (origin) と同じ URL になっていると、何もせずにエラーで止まります。
+
+別の場所に保存したいときだけ、先に設定します。
+
+```bash
+git config stashsync.remote <リモート名か URL>
+git config stashsync.branch manage-stash-<名前>    # 自動の名前を変えたいとき
+```
+
+ブランチ名は `manage-stash-<名前>` のようにハイフンでつないでください (`manage-stash/<名前>` は `manage-stash` と同時に作れません)。
 
 ## 普段の操作
 
@@ -89,8 +97,8 @@ git stash-sync-restore <PC名>          # その PC の状態を取り込む
 
 | 設定 | 既定 | 意味 |
 | --- | --- | --- |
-| `stashsync.remote` | `origin` | バックアップ先のリモート |
-| `stashsync.branch` | `manage-stash` | バックアップ先のブランチ名 |
+| `stashsync.remote` | `https://github.com/slerk3357/local-sync.git` | バックアップ先。リモート名か URL。本リポジトリ (origin) と同じものは使えない |
+| `stashsync.branch` | `manage-stash-<持ち主>-<リポジトリ名>` | バックアップ先のブランチ名。origin が無ければ `manage-stash-<フォルダ名>` |
 | `stashsync.baseExclude` | `remotes` | stash の bundle から除くコミット。`all` にすると手元のどの ref にあるコミットも除く (小さくなるが、受け取る側に同じコミットが必要) |
 
 PC 名は環境変数 `HOSTNAME` (無ければ `hostname`) です。
@@ -115,7 +123,7 @@ PC 名は環境変数 `HOSTNAME` (無ければ `hostname`) です。
 bash test/run-tests.sh
 ```
 
-一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、41 項目を確かめます (実際のリポジトリやネットワークには触れません)。
+一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、46 項目を確かめます (実際のリポジトリやネットワークには触れません)。
 
 ## まだ試せていないこと
 

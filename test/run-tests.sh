@@ -47,6 +47,7 @@ setup_machine() { # $1 = 名前 (ディレクトリ)
   git clone -q --recurse-submodules "$WORK/origin.git" "$WORK/$1" 2>/dev/null
   git -C "$WORK/$1" remote add backup "$WORK/backup.git"
   git -C "$WORK/$1" config stashsync.remote backup
+  git -C "$WORK/$1" config stashsync.branch manage-stash
 }
 
 echo "== 1. 環境 A: stash・未プッシュ・未 publish・worktree ごとの変更・submodule を保存"
@@ -187,6 +188,24 @@ HOSTNAME=machineD git stash-sync-init >/dev/null
 HOSTNAME=machineD git backup >/dev/null
 check "別ブランチ manage-stash-other に保存される" git -C "$WORK/backup.git" rev-parse -q --verify refs/heads/manage-stash-other
 check "既存の manage-stash には混ざらない" [ "$(mstree machineD)" -eq 0 ]
+
+echo "== 9. 既定のバックアップ先と、本リポジトリへの保存の防止"
+before_refs=$(git -C "$WORK/other-origin.git" for-each-ref)
+git config stashsync.remote origin
+if HOSTNAME=machineD git backup >/dev/null 2>"$WORK/err"; then fail "origin をバックアップ先にできてしまった"; fi
+check "バックアップ先が origin なら止まる" grep -q '本リポジトリ (origin) と同じ' "$WORK/err"
+git remote add same "$WORK/other-origin.git/"
+git config stashsync.remote same
+if HOSTNAME=machineD git backup >/dev/null 2>"$WORK/err"; then fail "origin と同じ URL をバックアップ先にできてしまった"; fi
+check "別名でも origin と同じ URL なら止まる" grep -q '本リポジトリ (origin) と同じ' "$WORK/err"
+check "本リポジトリには何も push していない" [ "$before_refs" = "$(git -C "$WORK/other-origin.git" for-each-ref)" ]
+defaults() { (cd "$1" && bash -c 'source "$1/lib.sh"; printf "%s %s\n" "$SS_REMOTE" "$SS_BRANCH"' _ "$TOOL"); }
+git init -q "$WORK/E"
+git -C "$WORK/E" remote add origin https://github.com/Slerk3357/Fish-Lang.git
+check "設定が無ければ local-sync に、manage-stash-<持ち主>-<名前> で保存する" \
+  [ "$(defaults "$WORK/E")" = "https://github.com/slerk3357/local-sync.git manage-stash-slerk3357-fish-lang" ]
+git -C "$WORK/E" remote set-url origin git@github.com:slerk3357/fish-lang.git
+check "ssh の URL でも同じブランチ名になる" [ "$(defaults "$WORK/E")" = "https://github.com/slerk3357/local-sync.git manage-stash-slerk3357-fish-lang" ]
 
 echo
 echo "すべて成功 ($pass 項目)"
