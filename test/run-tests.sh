@@ -40,7 +40,9 @@ cp -R "$REPO/install.sh" "$REPO/git-scripts" "$WORK/toolsrc/"
 git -C "$WORK/toolsrc" init -q
 git -C "$WORK/toolsrc" remote add origin "$WORK/backup.git"
 bash "$WORK/toolsrc/install.sh" >"$WORK/install.log"
-check "取り出し元の origin がバックアップ先になる" [ "$(git config --global satchel.remote)" = "$WORK/backup.git" ]
+# Windows では git が /tmp/... を C:/... に直して保存するので、git が保存した値どうしで比べる
+BK_URL=$(git -C "$WORK/toolsrc" config remote.origin.url)
+check "取り出し元の origin がバックアップ先になる" [ "$(git config --global satchel.remote)" = "$BK_URL" ]
 check "git satchel が使える" bash -c 'git satchel help | grep -q "git satchel"'
 check "知らないサブコマンドはエラーになる" bash -c '! git satchel nope 2>/dev/null'
 check "短縮形 git backup が登録される" [ "$(git config --global alias.backup)" = '!git satchel backup' ]
@@ -215,9 +217,9 @@ defaults() { (cd "$1" && bash -c 'source "$1/lib.sh"; printf "%s %s\n" "$SC_REMO
 git init -q "$WORK/E"
 git -C "$WORK/E" remote add origin https://github.com/Slerk3357/Fish-Lang.git
 check "設定が無ければ install 時のバックアップ先に、satchel-<持ち主>-<名前> で保存する" \
-  [ "$(defaults "$WORK/E")" = "$WORK/backup.git satchel-slerk3357-fish-lang" ]
+  [ "$(defaults "$WORK/E")" = "$BK_URL satchel-slerk3357-fish-lang" ]
 git -C "$WORK/E" remote set-url origin git@github.com:slerk3357/fish-lang.git
-check "ssh の URL でも同じブランチ名になる" [ "$(defaults "$WORK/E")" = "$WORK/backup.git satchel-slerk3357-fish-lang" ]
+check "ssh の URL でも同じブランチ名になる" [ "$(defaults "$WORK/E")" = "$BK_URL satchel-slerk3357-fish-lang" ]
 
 echo
 echo "すべて成功 ($pass 項目)"
