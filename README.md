@@ -105,6 +105,7 @@ git config satchel.branch satchel-<名前>
 | `git satchel host [rename <新しい名前>]` | | この PC の名前を表示する・変える (「PC 名」を参照) |
 | `git satchel help` | | 使い方を表示 |
 
+- **push の前の取り込み:** バックアップ先に push する操作 (`backup`・`prune`・PC 名の登録) は、いつも先にバックアップ先の最新を取り込んで反映してから push します。取り込んだあとに別の端末が先に push していて断られたときは、自動でもう一度取り込んでから push し直します。
 - **短縮形:** `git backup` と `git sync` は `git satchel backup` と `git satchel sync` の短縮形で、同じ引数・オプションをすべてそのまま受け取ります (例: `git backup work --no-push`)。
 - **対象のリポジトリ:** カレントディレクトリから自動で決まります。worktree の中ならそのリポジトリを、submodule の中なら親のリポジトリ (いちばん外側) を対象にします。submodule は親と一緒に保存されるためです。
 - **`<名前>`:** `git push <remote>` と同じように、その回だけ使うバックアップ先の名前です (`-r <名前>` / `--backup-remote <名前>` でも同じ)。省略すると `git satchel init` で決めたバックアップ先を使います。
@@ -157,7 +158,14 @@ git satchel restore -r <名前> <PC名>    # 別のバックアップ先から�
 
 PC 名は `satchel.host` の設定を使います。install.sh で入れていれば設定済みです。設定が無ければ、環境変数 `HOSTNAME`、`hostname` コマンドの順に使います。
 
-**同じ PC 名を複数の端末で使うことはできません。** バックアップ先リポジトリの `satchel-hosts` ブランチに PC 名の登録簿を置き、PC 名ごとに、それを使っている端末の ID を記録します。
+**同じ PC 名を複数の端末で使うことはできません。** バックアップ先リポジトリの `satchel-hosts` ブランチに、PC 名の登録簿 `hosts.gitconfig` を 1 つ置きます。PC 名ごとに、それを使っている端末の ID と登録日時が入ります。
+
+```
+[host "desktop-home"]
+	id = <端末の ID>
+	registered = 2026-12-27 00:15:42
+```
+
 
 - **調べるとき:** `git satchel init`・`sync`・`backup`・`prune` のたびに調べます。別の端末の PC 名だったら、何もせずにエラーで止まり、空いている名前を案内します (例: `git config --global satchel.host <PC名>-2`)。`satchel.host` をあとから変えた場合も、次に実行したときに調べます。
 - **登録するとき:** push をする `init`・`backup`・`prune` で、まだ誰も使っていない PC 名をこの端末のものとして登録します。install では登録しません。バックアップ先ごとに登録簿があります。
@@ -187,7 +195,7 @@ PC 名は `satchel.host` の設定を使います。install.sh で入れてい�
 bash test/run-tests.sh
 ```
 
-一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、128 項目を確かめます (実際のリポジトリやネットワークには触れません)。
+一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、133 項目を確かめます (実際のリポジトリやネットワークには触れません)。
 
 ## まだ試せていないこと
 

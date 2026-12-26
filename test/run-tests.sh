@@ -28,6 +28,8 @@ state() { # 作業ツリーとインデックスの状態 (ファイル内容込
 }
 mstree() { git -C "$WORK/backup.git" ls-tree -r --name-only "${2:-satchel-main}" | grep -c -- "$1" || true; }
 # Windows の git.exe は /dev/fd/... (プロセス置換) を開けないので、いったんファイルに書き出す
+# 登録簿 (satchel-hosts の hosts.gitconfig) で、PC 名を登録している端末の ID
+regid() { git -C "$WORK/backup.git" show satchel-hosts:hosts.gitconfig >"$WORK/reg.tmp" 2>/dev/null || : >"$WORK/reg.tmp"; git config -f "$WORK/reg.tmp" --get "host.$1.id" || true; }
 cfgget() { git -C "$WORK/backup.git" show "satchel-main:hosts/${1%%/*}/clones/${1#*/}/snapshot.gitconfig" >"$WORK/cfgget.tmp" && git config -f "$WORK/cfgget.tmp" "$2"; }
 
 # ---- 用意: submodule の入れ子 (本リポジトリ ← lib ← deep) ---------------------------
@@ -164,6 +166,18 @@ HOSTNAME=machineB git satchel sync >/dev/null
 check "B も同じ一覧になる" [ "$(stashes "$WORK/B")" = "$(stashes "$WORK/A")" ]
 check "置き換え前の一覧を保険の ref に残している" git rev-parse -q --verify refs/satchel/previous-stashes
 check "B の状態は hosts/machineB に別に保存される" [ "$(mstree 'hosts/machineB/clones/B/snapshot.gitconfig')" -eq 1 ]
+echo b-race >>b.txt && git stash push -qm "B の競合用" -- b.txt
+HOSTNAME=machineB git satchel backup --no-push >/dev/null
+(cd "$WORK/A" && echo race >race.txt && HOSTNAME=machineA git satchel backup >/dev/null)
+a_tip=$(git -C "$WORK/backup.git" rev-parse satchel-main)
+b_tip=$(git rev-parse satchel-main)
+HOSTNAME=machineB bash -c 'source "$1/lib.sh"; do_push' _ "$TOOL" >"$WORK/out" 2>&1 || { cat "$WORK/out" >&2; fail "先に更新されたバックアップ先に push し直せない"; }
+check "push が断られたら取り込み直して push し直す" grep -q '取り込み直してからプッシュし直します' "$WORK/out"
+check "A の更新も B の更新もバックアップ先に入る" bash -c 'git -C "$1" merge-base --is-ancestor "$2" satchel-main && git -C "$1" merge-base --is-ancestor "$3" satchel-main' _ "$WORK/backup.git" "$a_tip" "$b_tip"
+check "取り込み直した B のスタッシュ一覧も A と同じ" bash -c 'cd "$1" && HOSTNAME=machineA git satchel sync >/dev/null 2>&1; [ "$(git -C "$1" stash list --format=%s)" = "$(git -C "$2" stash list --format=%s)" ]' _ "$WORK/A" "$WORK/B"
+git stash drop -q 'stash@{0}'
+HOSTNAME=machineB git satchel backup >/dev/null 2>&1
+(cd "$WORK/A" && rm -f race.txt && HOSTNAME=machineA git satchel backup >/dev/null 2>&1)
 
 echo "== 6. 未プッシュのコミットの上で作ったスタッシュ"
 check "A のスタッシュ (未プッシュの main の上) が B で取り出せる" git -C "$WORK/B" stash show -p 'stash@{0}'
@@ -355,8 +369,11 @@ git config --global satchel.host machineA
 SATCHEL_DEVICE_ID=third-device bash "$WORK/toolsrc/install.sh" >"$WORK/install.log" 2>&1
 check "install では重ならない名前を選んで設定する" [ "$(git config --global satchel.host)" = machineA-3 ]
 check "選び直したことを表示する" grep -q 'machineA は別の端末が使っているので、この端末は machineA-3 にします' "$WORK/install.log"
-check "install だけではバックアップ先に何も登録しない" [ -z "$(git -C "$WORK/backup.git" ls-tree --name-only satchel-hosts machineA-3.gitconfig)" ]
-check "最初の init で登録する" bash -c 'cd "$1" && SATCHEL_DEVICE_ID=third-device git satchel init >/dev/null 2>&1 && git -C "$2" ls-tree --name-only satchel-hosts | grep -qx machineA-3.gitconfig' _ "$WORK/G" "$WORK/backup.git"
+check "install だけではバックアップ先に何も登録しない" [ -z "$(regid machineA-3)" ]
+(cd "$WORK/G" && SATCHEL_DEVICE_ID=third-device git satchel init >/dev/null 2>&1) || true
+check "最初の init で登録する" [ -n "$(regid machineA-3)" ]
+check "登録簿は hosts.gitconfig 1 つのファイルにまとまる" [ "$(git -C "$WORK/backup.git" ls-tree --name-only satchel-hosts)" = hosts.gitconfig ]
+check "PC 名ごとに登録日時も入る" bash -c 'git config -f "$1" --get-regexp "^host\..*\.registered$" | grep -q .' _ "$WORK/reg.tmp"
 git config --global --unset satchel.host
 
 echo "== 15. PC 名のリネーム"
@@ -375,8 +392,8 @@ check "次の backup で記録が新しい名前の下へ移る" [ "$(mstree 'ho
 check "古い名前の下の自分の記録は無くなる" [ "$(mstree 'hosts/machineA/clones/A/')" -eq 0 ]
 check "移したことを表示する" grep -q '記録を machineR/A に移しました' "$WORK/out"
 check "ほかの PC 名の下の clone の記録はそのまま" [ "$(mstree 'hosts/machineX/clones/A/snapshot.gitconfig')" -eq 1 ]
-check "新しい名前が登録される" bash -c 'git -C "$1" ls-tree --name-only satchel-hosts | grep -qx machineR.gitconfig' _ "$WORK/backup.git"
-check "古い名前もこの端末のものとして残す" bash -c 'git -C "$1" ls-tree --name-only satchel-hosts | grep -qx machineA.gitconfig' _ "$WORK/backup.git"
+check "新しい名前が登録される" [ -n "$(regid machineR)" ]
+check "古い名前もこの端末のものとして残す" [ "$(regid machineA)" = "$(regid machineR)" ]
 check "移す前の記録は履歴から取り出せる" bash -c 'git -C "$1" log --format=%H satchel-main -- hosts/machineA/clones/A/snapshot.gitconfig | grep -q .' _ "$WORK/backup.git"
 check "一覧に新しい名前で出る" bash -c 'git satchel restore | grep -qx "  machineR/A"'
 git config --global satchel.host machineS

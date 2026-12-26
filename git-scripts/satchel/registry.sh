@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # PC 名 (satchel.host) の登録簿。lib.sh と install.sh から source して使う。
 #   同じ PC 名を複数の端末で使うと、それぞれの clone の記録が混ざって見分けにくくなるので禁じる。
-#   バックアップ先リポジトリの satchel-hosts ブランチ (孤児ブランチ) に、PC 名ごとのファイル
-#   <PC名>.gitconfig を置き、その PC 名を使っている端末の ID (host.id) を記録する。
+#   バックアップ先リポジトリの satchel-hosts ブランチ (孤児ブランチ) に 1 つのファイル hosts.gitconfig を置き、
+#   PC 名ごとに、それを使っている端末の ID と登録日時を記録する:
+#     [host "<PC名>"]
+#       id = <端末の ID>
+#       registered = <登録日時>
 #   端末の ID は OS の機械 ID (Linux の /etc/machine-id、macOS の IOPlatformUUID、Windows の MachineGuid)
 #   をハッシュにしたもの。取れない環境では ~/.git-scripts/satchel/device-id に作った乱数を使う。
 #   元の機械 ID はバックアップ先に出さない。~/.gitconfig を別の端末にコピーしても同じ ID にはならない。
@@ -10,26 +13,24 @@
 SC_REG_BRANCH=satchel-hosts
 SC_REG_REF=refs/satchel/hosts-registry
 
-reg_enc() {
-  printf '%s' "$1" | sed -e 's/%/%25/g' -e 's|/|%2F|g' -e 's/\\/%5C/g' -e 's/:/%3A/g' -e 's/\*/%2A/g' \
-    -e 's/?/%3F/g' -e 's/"/%22/g' -e 's/</%3C/g' -e 's/>/%3E/g' -e 's/|/%7C/g'
-}
+SC_REG_FILE=hosts.gitconfig
 
-reg_dec() {
-  printf '%s' "$1" | sed -e 's|%2F|/|g' -e 's/%5C/\\/g' -e 's/%3A/:/g' -e 's/%2A/*/g' -e 's/%3F/?/g' \
-    -e 's/%22/"/g' -e 's/%3C/</g' -e 's/%3E/>/g' -e 's/%7C/|/g' -e 's/%25/%/g'
+# reg_read <出力先>: 登録簿 (hosts.gitconfig) を書き出す (無ければ空のファイル)
+reg_read() {
+  git cat-file blob "$SC_REG_REF:$SC_REG_FILE" >"$1" 2>/dev/null || : >"$1"
 }
 
 # reg_names_of <端末の ID>: その端末が登録している PC 名を並べる (リネーム前の古い名前も含む)
 reg_names_of() {
-  local f tmp
+  local tmp entry key
   git rev-parse -q --verify "$SC_REG_REF" >/dev/null || return 0
   tmp=$(mktemp)
-  git ls-tree --name-only "$SC_REG_REF" | while IFS= read -r f; do
-    case "$f" in *.gitconfig) ;; *) continue ;; esac
-    git cat-file blob "$SC_REG_REF:$f" >"$tmp" 2>/dev/null || continue
-    if [ "$(git config -f "$tmp" --get host.id || true)" = "$1" ]; then reg_dec "${f%.gitconfig}"; printf '\n'; fi
-  done
+  reg_read "$tmp"
+  while IFS= read -r -d '' entry; do
+    key=${entry%%$'\n'*}
+    [ "${entry#*$'\n'}" = "$1" ] || continue
+    key=${key#host.}; printf '%s\n' "${key%.id}"
+  done < <(git config -f "$tmp" --null --get-regexp '^host\..*\.id$' 2>/dev/null || true)
   rm -f "$tmp"
   return 0
 }
@@ -72,9 +73,8 @@ reg_owner() {
   local tmp
   git rev-parse -q --verify "$SC_REG_REF" >/dev/null || return 0
   tmp=$(mktemp)
-  if git cat-file blob "$SC_REG_REF:$(reg_enc "$1").gitconfig" >"$tmp" 2>/dev/null; then
-    git config -f "$tmp" --get host.id || true
-  fi
+  reg_read "$tmp"
+  git config -f "$tmp" --get "host.$1.id" || true
   rm -f "$tmp"
 }
 
@@ -90,7 +90,7 @@ reg_free_name() {
 # reg_register <リモート> <PC名> <自分の ID>: 登録簿に PC 名を登録して push する。
 # 0 = 登録した (すでに自分のもの), 3 = 別の端末のもの, 2 = つながらない・push できない
 reg_register() {
-  local remote=$1 host=$2 me=$3 try rc owner tmp blob base tree parent commit
+  local remote=$1 host=$2 me=$3 try rc owner tmp blob tree parent commit
   for try in 1 2 3; do
     rc=0; reg_fetch "$remote" || rc=$?
     [ "$rc" != 2 ] || return 2
@@ -98,13 +98,12 @@ reg_register() {
     [ "$owner" != "$me" ] || return 0
     [ -z "$owner" ] || return 3
     tmp=$(mktemp)
-    git config -f "$tmp" host.id "$me"
-    git config -f "$tmp" host.registered "$(date '+%Y-%m-%d %H:%M:%S')"
+    reg_read "$tmp"
+    git config -f "$tmp" "host.$host.id" "$me"
+    git config -f "$tmp" "host.$host.registered" "$(date '+%Y-%m-%d %H:%M:%S')"
     blob=$(git hash-object -w "$tmp"); rm -f "$tmp"
     parent=$(git rev-parse -q --verify "$SC_REG_REF" || true)
-    base=$( [ -n "$parent" ] && git ls-tree "$parent" || true )
-    tree=$({ printf '%s\n' "$base" | grep -v "	$(reg_enc "$host").gitconfig\$" | grep -v '^$' || true
-             printf '100644 blob %s\t%s.gitconfig\n' "$blob" "$(reg_enc "$host")"; } | git mktree)
+    tree=$(printf '100644 blob %s\t%s\n' "$blob" "$SC_REG_FILE" | git mktree)
     commit=$(printf 'hosts: register %s\n' "$host" |
       GIT_AUTHOR_NAME=satchel GIT_AUTHOR_EMAIL=satchel@localhost GIT_COMMITTER_NAME=satchel GIT_COMMITTER_EMAIL=satchel@localhost \
       git commit-tree "$tree" ${parent:+-p "$parent"})

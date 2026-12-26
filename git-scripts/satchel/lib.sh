@@ -548,11 +548,21 @@ do_sync() {
   git update-ref -d "$SC_IMPORT_REF" 2>/dev/null || true
 }
 
+# push は、いつもバックアップ先の最新を取り込んで (do_sync) から行う。
+# 呼ぶ側 (backup / prune) は先に do_sync してあるが、そのあとで別の環境が先に push していて断られたら、
+# もう一度取り込み直してから push し直す (最大 3 回)
 do_push() {
+  local try
   require_worktree
-  if git -C "$SC_WT" push -q "$SC_REMOTE" "refs/heads/$SC_BRANCH:refs/heads/$SC_BRANCH"; then
-    log "バックアップ先 $SC_REMOTE_NAME の $SC_BRANCH にプッシュしました"
-  else
-    die "プッシュできませんでした (他の環境が先にプッシュした場合は git satchel backup をもう一度実行してください)"
-  fi
+  for try in 1 2 3; do
+    if git -C "$SC_WT" push -q "$SC_REMOTE" "refs/heads/$SC_BRANCH:refs/heads/$SC_BRANCH" 2>"$SC_STATE_DIR/push-error.log"; then
+      log "バックアップ先 $SC_REMOTE_NAME の $SC_BRANCH にプッシュしました"
+      return 0
+    fi
+    [ "$try" -lt 3 ] || break
+    log "バックアップ先 $SC_REMOTE_NAME が先に更新されていたので、取り込み直してからプッシュし直します"
+    do_sync
+  done
+  cat "$SC_STATE_DIR/push-error.log" >&2
+  die "バックアップ先 $SC_REMOTE_NAME にプッシュできませんでした (つながるか確かめて、もう一度実行してください)"
 }
