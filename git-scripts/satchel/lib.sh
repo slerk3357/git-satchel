@@ -436,6 +436,9 @@ ensure_attributes() { # $1 = worktree
 # どちらかで消したものは消し、どちらかで足したものは残す。並びはスタッシュ本体の日時順 (古い順) にそろえる
 merge_lists() {
   local ids
+  # 片方が基点から何も変えていなければ、もう片方の一覧を並びごとそのまま使う
+  if [ "$2" = "$1" ]; then printf '%s\n' "$3" | awk 'NF'; return 0; fi
+  if [ "$3" = "$1" ]; then printf '%s\n' "$2" | awk 'NF'; return 0; fi
   # 改行を含む値は -v では渡せない awk (macOS など) があるので、環境変数経由で渡す
   ids=$(SC_ML_BASE=$1 SC_ML_OURS=$2 SC_ML_THEIRS=$3 awk 'BEGIN {
       nb = split(ENVIRON["SC_ML_BASE"], b, "\n"); no = split(ENVIRON["SC_ML_OURS"], o, "\n"); nt = split(ENVIRON["SC_ML_THEIRS"], t, "\n")
@@ -444,11 +447,18 @@ merge_lists() {
       for (i = 1; i <= nt; i++) if (t[i] != "") int_[t[i]] = 1
       for (k in ino) if (!(k in inb) || (k in int_)) keep[k] = 1
       for (k in int_) if (!(k in inb) || (k in ino)) keep[k] = 1
-      for (k in keep) print k
+      # 自分の並び → 相手の並び の順に番号を振る (同じ秒に作られたスタッシュの並びを保つため)
+      r = 0
+      for (i = 1; i <= no; i++) if ((o[i] in keep) && !(o[i] in done)) { done[o[i]] = 1; print ++r, o[i] }
+      for (i = 1; i <= nt; i++) if ((t[i] in keep) && !(t[i] in done)) { done[t[i]] = 1; print ++r, t[i] }
     }')
   [ -n "$ids" ] || return 0
+  # 並びはスタッシュ本体の日時順。同じ秒のものは上で振った番号順 (ハッシュ順だと PC ごとに並びが変わりうる)
   # shellcheck disable=SC2086
-  git show -s --format='%ct %H' $ids | sort -k1,1n -k2,2 | awk '{ print $2 }'
+  git show -s --format='%H %ct' $(printf '%s\n' "$ids" | awk '{ print $2 }') |
+    SC_ML_RANK=$ids awk 'BEGIN { n = split(ENVIRON["SC_ML_RANK"], l, "\n"); for (i = 1; i <= n; i++) { split(l[i], f, " "); rank[f[2]] = f[1] } }
+                        { print $2, rank[$1], $1 }' |
+    sort -k1,1n -k2,2n | awk '{ print $3 }'
 }
 
 # ---- 同期本体 -------------------------------------------------------------------

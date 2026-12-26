@@ -153,6 +153,7 @@ names=$(git stash list --format=%s | sed 's/^On [^:]*: //' | sort | paste -sd'|'
 check "A: drop が反映され、両方の追加が残る ($names)" [ "$names" = "$(printf '%s\n' 'A の新しい作業' 'B の作業' | sort | paste -sd'|' -)" ]
 cd "$WORK/B"
 HOSTNAME=machineB git satchel sync >/dev/null
+[ "$(stashes "$WORK/B")" = "$(stashes "$WORK/A")" ] || { echo "--- B:"; git -C "$WORK/B" stash list --format='%H %ct %s'; echo "--- A:"; git -C "$WORK/A" stash list --format='%H %ct %s'; } >&2
 check "B も同じ一覧になる" [ "$(stashes "$WORK/B")" = "$(stashes "$WORK/A")" ]
 check "置き換え前の一覧を保険の ref に残している" git rev-parse -q --verify refs/satchel/previous-stashes
 check "B の状態は hosts/machineB に別に保存される" [ "$(mstree 'hosts/machineB/clones/B/snapshot.gitconfig')" -eq 1 ]
@@ -170,6 +171,7 @@ check "止まった B の satchel-main 作業ツリーは汚れていない" bas
 git -C "$WORK/A" config --unset satchel.baseExclude
 (cd "$WORK/A" && HOSTNAME=machineA git satchel backup >/dev/null)
 HOSTNAME=machineB git satchel sync >/dev/null
+[ "$(stashes "$WORK/B")" = "$(stashes "$WORK/A")" ] || { echo "--- B:"; stashes "$WORK/B"; echo "--- A:"; stashes "$WORK/A"; } >&2
 check "既定 (remotes) に戻すと届く" [ "$(stashes "$WORK/B")" = "$(stashes "$WORK/A")" ]
 
 echo "== 7. 空白を含むパス・サブディレクトリ・detached HEAD・接続できないリモート"
