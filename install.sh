@@ -50,7 +50,8 @@ else
 fi
 # この PC の名前を固定する (ネットワークなどで hostname が変わっても同じ PC として扱うため)。
 # 同じ PC 名を複数の端末で使うことはできないので、バックアップ先 backup の登録簿で確かめ、
-# 別の端末が使っていれば <名前>-2 のように空いている名前にする
+# 別の端末が使っていれば <名前>-2 のように空いている名前にする。
+# install はバックアップ先を読むだけで、何も push しない (登録は最初の git satchel init か backup で行う)
 source "$src/registry.sh"
 host=$(git config --global --get satchel.host || echo "${HOSTNAME:-$(hostname 2>/dev/null || echo unknown)}")
 me=$(sc_device_id)
@@ -72,15 +73,7 @@ git config --global satchel.host "$host"
 if [ -z "$old" ]; then echo "この PC の名前: $host"
 elif [ "$old" = "$host" ]; then echo "この PC の名前: $host (前回の設定のまま)"
 else echo "この PC の名前: $old → $host"; fi
-if [ -n "$remote" ] && [ "${rc:-0}" != 2 ]; then
-  rrc=0
-  (cd "$here" && reg_register origin "$host" "$me") || rrc=$?
-  case $rrc in
-    0) echo "PC 名 $host を、この端末の名前としてバックアップ先 backup に登録しました" ;;
-    3) echo "PC 名 $host はたった今、別の端末が登録しました。もう一度 install.sh を実行してください" >&2; exit 1 ;;
-    *) echo "PC 名 $host を登録できませんでした (最初の git satchel init で登録します)" ;;
-  esac
-fi
+echo "PC 名はまだバックアップ先に登録していません (最初の git satchel init か backup で登録します)"
 echo "この端末の ID: $(printf '%s' "$me" | cut -c1-12)… (PC 名の重なりを調べるのに使う)"
 echo
 echo "設定した内容 (~/.gitconfig):"

@@ -49,6 +49,7 @@ check "知らないサブコマンドはエラーになる" bash -c '! git satch
 check "短縮形 git backup が登録される" [ "$(git config --global alias.backup)" = '!git satchel backup' ]
 check "自分で決めた git sync は上書きしない" [ "$(git config --global alias.sync)" = '!echo my-own-sync' ]
 check "install 時に satchel.host を固定する" [ -n "$(git config --global satchel.host)" ]
+check "install はバックアップ先に何も push しない" [ -z "$(git -C "$WORK/backup.git" for-each-ref)" ]
 check "install は設定した内容を表示する" bash -c 'grep -q "設定した内容" "$1" && grep -q "satchel.remote-names.backup.url" "$1" && grep -q "satchel.host" "$1"' _ "$WORK/install.log"
 git config --global satchel.host fixed-name
 bash "$WORK/toolsrc/install.sh" >/dev/null
@@ -353,7 +354,8 @@ git config --global satchel.host machineA
 SATCHEL_DEVICE_ID=third-device bash "$WORK/toolsrc/install.sh" >"$WORK/install.log" 2>&1
 check "install では重ならない名前を選んで設定する" [ "$(git config --global satchel.host)" = machineA-3 ]
 check "選び直したことを表示する" grep -q 'machineA は別の端末が使っているので、この端末は machineA-3 にします' "$WORK/install.log"
-check "install で選んだ名前を登録する" bash -c '! HOSTNAME=x git satchel sync >/dev/null 2>&1'
+check "install だけではバックアップ先に何も登録しない" [ -z "$(git -C "$WORK/backup.git" ls-tree --name-only satchel-hosts machineA-3.gitconfig)" ]
+check "最初の init で登録する" bash -c 'cd "$1" && SATCHEL_DEVICE_ID=third-device git satchel init >/dev/null 2>&1 && git -C "$2" ls-tree --name-only satchel-hosts | grep -qx machineA-3.gitconfig' _ "$WORK/G" "$WORK/backup.git"
 git config --global --unset satchel.host
 
 echo
