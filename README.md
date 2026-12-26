@@ -44,8 +44,10 @@ hosts/<PC名>/
 
 ## 入れ方 (Windows の Git Bash / Linux / macOS)
 
+PC ごとに 1 回だけ実行します。local-sync を手元に置いておく必要はなく、入れたら消して構いません。
+
 ```bash
-bash install.sh
+git clone --depth 1 https://github.com/slerk3357/local-sync.git ~/local-sync-tmp && bash ~/local-sync-tmp/install.sh && rm -rf ~/local-sync-tmp
 ```
 
 `~/.git-scripts/stash-sync/` にスクリプトをコピーし、`~/.gitconfig` にエイリアス (`git stash-sync-init` / `git sync` / `git backup` / `git stash-sync-restore`) とマージドライバ `take-theirs` を登録します。手で書く場合は `gitconfig.snippet` の内容を追記してください。スクリプトは LF 改行が必要です (同梱の `.gitattributes` で指定済み)。
