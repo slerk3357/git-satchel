@@ -26,6 +26,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 sc_check_remote
+sc_check_host_name "$push"
 
 log "バックアップ前に同期します"
 do_sync
@@ -55,12 +56,20 @@ if [ "$snapshot" = 1 ]; then
   hostdir=$SC_WT/hosts/$(enc "$host")
   mkdir -p "$hostdir/clones"
 
-  # この PC の clone の記録から、自分 (clone-id が同じもの) を探す
+  # この PC の clone の記録から自分 (clone-id が同じもの) を探し、この PC から無くなった clone の記録は片付ける。
+  # PC 名は端末ごとに 1 つ (登録簿で確かめる) なので、記録したパスに同じ clone-id の clone が無ければ消えたと分かる。
+  # 登録簿で確かめられなかったとき (つながらないなど) は片付けない
   mine=""
   for d in "$hostdir"/clones/*/; do
     [ -f "$d/snapshot.gitconfig" ] || continue
     d=${d%/}
-    [ "$(git config -f "$d/snapshot.gitconfig" --get snapshot.cloneid || true)" = "$me" ] && { mine=$d; break; }
+    id=$(git config -f "$d/snapshot.gitconfig" --get snapshot.cloneid || true)
+    if [ "$id" = "$me" ]; then mine=$d; continue; fi
+    [ "$SC_HOST_CONFIRMED" = 1 ] || continue
+    if ! sc_clone_alive "$(git config -f "$d/snapshot.gitconfig" --get snapshot.gitdir || true)" "$id"; then
+      rm -rf "$d"
+      log "この PC から無くなった clone $(dec "$(basename "$d")") の記録を片付けました"
+    fi
   done
   if [ -z "$mine" ]; then   # 初めての clone: フォルダ名を clone 名にし、重なったら -2, -3, ... を付ける
     base=$(sc_clone_basename); name=$base; n=1

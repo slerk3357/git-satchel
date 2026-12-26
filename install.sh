@@ -49,15 +49,39 @@ else
   echo "バックアップ先を決められませんでした。git satchel remote add backup <個人用リポジトリの URL> で登録してください"
 fi
 # この PC の名前を固定する (ネットワークなどで hostname が変わっても同じ PC として扱うため)。
-# すでに設定してあれば変えない
-if host=$(git config --global --get satchel.host); then
-  echo "この PC の名前: $host (前回の設定のまま。変えるなら git config --global satchel.host <名前>)"
-else
-  host=${HOSTNAME:-$(hostname 2>/dev/null || echo unknown)}
-  git config --global satchel.host "$host"
-  echo "この PC の名前: $host"
+# 同じ PC 名を複数の端末で使うことはできないので、バックアップ先 backup の登録簿で確かめ、
+# 別の端末が使っていれば <名前>-2 のように空いている名前にする
+source "$src/registry.sh"
+host=$(git config --global --get satchel.host || echo "${HOSTNAME:-$(hostname 2>/dev/null || echo unknown)}")
+me=$(sc_device_id)
+if [ -n "$remote" ]; then
+  rc=0
+  (cd "$here" && reg_fetch origin) || rc=$?
+  if [ "$rc" = 2 ]; then
+    echo "バックアップ先 backup につながらないため、PC 名 $host が別の端末と重なっていないか確かめられませんでした (最初の git satchel init で確かめます)"
+  else
+    free=$(cd "$here" && reg_free_name "$host" "$me")
+    if [ "$free" != "$host" ]; then
+      echo "PC 名 $host は別の端末が使っているので、この端末は $free にします"
+      host=$free
+    fi
+  fi
 fi
-
+old=$(git config --global --get satchel.host || true)
+git config --global satchel.host "$host"
+if [ -z "$old" ]; then echo "この PC の名前: $host"
+elif [ "$old" = "$host" ]; then echo "この PC の名前: $host (前回の設定のまま)"
+else echo "この PC の名前: $old → $host"; fi
+if [ -n "$remote" ] && [ "${rc:-0}" != 2 ]; then
+  rrc=0
+  (cd "$here" && reg_register origin "$host" "$me") || rrc=$?
+  case $rrc in
+    0) echo "PC 名 $host を、この端末の名前としてバックアップ先 backup に登録しました" ;;
+    3) echo "PC 名 $host はたった今、別の端末が登録しました。もう一度 install.sh を実行してください" >&2; exit 1 ;;
+    *) echo "PC 名 $host を登録できませんでした (最初の git satchel init で登録します)" ;;
+  esac
+fi
+echo "この端末の ID: $(printf '%s' "$me" | cut -c1-12)… (PC 名の重なりを調べるのに使う)"
 echo
 echo "設定した内容 (~/.gitconfig):"
 git config --global --get-regexp '^(satchel\.|alias\.(satchel|backup|sync)$|merge\.satchel-take-theirs\.)' | sed 's/^/  /'

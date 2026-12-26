@@ -37,8 +37,7 @@ hosts/<PC名>/clones/<clone名>/
 ```
 
 - clone 名は main の worktree のフォルダ名です。同じ PC で重なったら `-2`、`-3` を付けます。clone の見分けには `.git/satchel/clone-id` を使うので、どの worktree から backup しても同じ clone になります。
-- 別の PC でも、PC 名が同じなら同じ PC の別の clone として並びます (clone-id で見分けます)。
-- PC から消した clone の記録は、`git satchel prune` で片付けます。同じ PC 名の別の PC の clone も「この PC には無い」ように見えるため、自動では片付けません。片付けた記録もバックアップ先ブランチの履歴には残ります。
+- PC から消した clone の記録は、その PC で次に `git satchel backup` したときに片付けます。記録したパスに同じ clone-id の clone が無ければ、消えたと判断します。PC 名は端末ごとに 1 つなので (下の「PC 名」を参照)、ほかの端末の clone を消してしまうことはありません。片付けた記録もバックアップ先ブランチの履歴には残るので、そこから取り出せます。
 
 - bundle には、リモート追跡ブランチ (`origin/...`) にあるコミットは入れず ID だけを参照します。そのため本リポジトリの履歴がまるごと個人用リポジトリに複製されることはありません。取り出す側は先に本リポジトリを `git fetch` しておく必要があります。
 - stash は、Gemini との会話で決めた「スタッシュチェーンを毎回 1 から作り直す」方式です。チェーンは `git stash export` と同じ形式 (空ツリー、`git stash: ` で始まるメッセージ、固定のルート) です。
@@ -66,7 +65,7 @@ git clone --depth 1 <このリポジトリの URL> ~/.git-satchel-tmp && bash ~/
 - `git satchel` を登録する
 - 短縮形 `git backup` と `git sync` を登録する。ただし同じ名前の別名をすでに使っているときや、git-extras の `git sync` のような同じ名前のコマンドがあるときは登録しない
 - **取り出し元のリポジトリの origin を、バックアップ先 `backup` として登録する**。`backup` は既定のバックアップ先なので、このツールを置いたリポジトリがそのままバックアップ先になります
-- **この PC の名前を `satchel.host` に固定する**。そのときの `HOSTNAME` (無ければ `hostname`) を書き込みます。ネットワークなどで hostname が変わっても同じ PC として扱われます。すでに設定してあれば変えません
+- **この PC の名前を `satchel.host` に固定する**。そのときの `HOSTNAME` (無ければ `hostname`) を書き込みます。ネットワークなどで hostname が変わっても同じ PC として扱われます。すでに設定してあれば、その名前を使います。どちらの場合も、別の端末がその名前を使っていれば `<名前>-2` のように空いている名前に変え、バックアップ先にこの端末の名前として登録します
 - マージドライバ `satchel-take-theirs` を登録する
 - 最後に、設定した内容 (`~/.gitconfig` の satchel 関係の値) とスクリプトの置き場所を表示する
 
@@ -101,7 +100,7 @@ git config satchel.branch satchel-<名前>
 | `git satchel backup --no-snapshot` | `git backup --no-snapshot` | stash 一覧の同期とプッシュだけ |
 | `git satchel backup --no-push` | `git backup --no-push` | プッシュしない |
 | `git satchel sync [<名前>]` | `git sync [<名前>]` | stash 一覧を他の PC と統合するだけ (プッシュしない) |
-| `git satchel prune [<名前>] [-n]` | | この PC から無くなった clone の記録を片付ける (`-n` で一覧だけ) |
+| `git satchel prune [<名前>] [-n]` | | この PC から無くなった clone の記録を片付ける。backup でも自動で片付けるので、先に一覧だけ見たいとき (`-n`) に使う |
 | `git satchel remote` | | バックアップ先の一覧と管理 (下を参照) |
 | `git satchel help` | | 使い方を表示 |
 
@@ -153,7 +152,16 @@ git satchel restore -r <名前> <PC名>    # 別のバックアップ先から�
 
 リポジトリごとの設定が全体の設定より優先されます。
 
+## PC 名
+
 PC 名は `satchel.host` の設定を使います。install.sh で入れていれば設定済みです。設定が無ければ、環境変数 `HOSTNAME`、`hostname` コマンドの順に使います。
+
+**同じ PC 名を複数の端末で使うことはできません。** バックアップ先リポジトリの `satchel-hosts` ブランチに PC 名の登録簿を置き、PC 名ごとに、それを使っている端末の ID を記録します。
+
+- **調べるとき:** `git satchel init`・`sync`・`backup`・`prune` のたびに調べます。別の端末の PC 名だったら、何もせずにエラーで止まり、空いている名前を案内します (例: `git config --global satchel.host <PC名>-2`)。`satchel.host` をあとから変えた場合も、次に実行したときに調べます。
+- **登録するとき:** install と、push をする `init`・`backup`・`prune` で、まだ誰も使っていない PC 名をこの端末のものとして登録します。バックアップ先ごとに登録簿があります。
+- **端末の ID:** OS の機械 ID (Linux の `/etc/machine-id`、macOS の IOPlatformUUID、Windows の MachineGuid) をハッシュにしたものです。元の値はバックアップ先に出しません。取れない環境では `~/.git-scripts/satchel/device-id` に作った乱数を使います。`~/.gitconfig` を別の端末にコピーしても、端末の ID は同じになりません。
+- **つながらないとき:** バックアップ先につながらず登録簿を読めないときは、警告だけ出して続けます。そのときは、消えた clone の記録の片付けはしません。
 
 ## 消えたときの戻し方
 
@@ -175,7 +183,7 @@ PC 名は `satchel.host` の設定を使います。install.sh で入れてい�
 bash test/run-tests.sh
 ```
 
-一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、99 項目を確かめます (実際のリポジトリやネットワークには触れません)。
+一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、110 項目を確かめます (実際のリポジトリやネットワークには触れません)。
 
 ## まだ試せていないこと
 

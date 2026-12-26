@@ -12,6 +12,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 sc_check_remote
+sc_check_host_name 0
 log "同期を開始します"
 do_sync
 log "同期が完了しました"

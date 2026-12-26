@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # git satchel prune [<バックアップ先>] [-n | --dry-run] [--no-push]
 #   この PC (satchel.host) の clone の記録のうち、この PC にもう無いローカルリポジトリのものを片付ける。
-#   同じ PC 名の別の PC があると、そちらの clone もこの PC には無いので片付けの対象に見える。
-#   そのため自動では片付けず、このコマンドで一覧を確かめてから実行する (-n で一覧だけ)。
+#   git satchel backup でも自動で片付けるので、ふだんは要らない。先に一覧だけ見たいときは -n。
+#   PC 名がこの端末のものだと登録簿で確かめられないときは、何もせずに止まる。
 #   片付けた記録も、バックアップ先ブランチの履歴には残る
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 dry=0
@@ -19,6 +19,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 sc_check_remote
+sc_check_host_name "$( [ "$dry" = 0 ] && [ "$push" = 1 ] && echo 1 || echo 0 )"
+[ "$SC_HOST_CONFIRMED" = 1 ] || [ "$dry" = 1 ] ||
+  die "PC 名 $(host_label) がこの端末のものだと確かめられないため、片付けません (バックアップ先につながるときにもう一度実行してください)"
 do_sync
 
 host=$(host_label)

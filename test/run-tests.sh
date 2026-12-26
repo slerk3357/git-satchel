@@ -275,14 +275,14 @@ check "別の PC の同じ submodule に、残っていたブランチが届く"
 check "残っていた stash も届く" bash -c "git -C lib stash list --format=%s | grep -q '取り残しの stash'"
 mv "$WORK/A2" "$WORK/A2-moved"
 cd "$WORK/A"
-HOSTNAME=machineA git satchel backup >/dev/null 2>&1
-check "backup では消えた clone の記録を勝手に片付けない" [ "$(mstree 'hosts/machineA/clones/A2/snapshot.gitconfig')" -eq 1 ]
 HOSTNAME=machineA git satchel prune -n >"$WORK/out" 2>&1
 check "prune -n で片付けの対象が分かる (消さない)" bash -c 'grep -q "machineA/A2" "$1" && ! grep -q "machineA/A-2" "$1"' _ "$WORK/out"
 check "prune -n では消えない" [ "$(mstree 'hosts/machineA/clones/A2/snapshot.gitconfig')" -eq 1 ]
-HOSTNAME=machineA git satchel prune >/dev/null 2>&1
-check "prune で消えた clone の記録を片付ける" [ "$(mstree 'hosts/machineA/clones/A2/')" -eq 0 ]
+HOSTNAME=machineA git satchel backup >"$WORK/out" 2>&1
+check "backup で、この PC から消えた clone の記録を片付ける" [ "$(mstree 'hosts/machineA/clones/A2/')" -eq 0 ]
+check "片付けたことを表示する" grep -q 'A2 の記録を片付けました' "$WORK/out"
 check "残っている clone の記録はそのまま" [ "$(mstree 'hosts/machineA/clones/A-2/snapshot.gitconfig')" -eq 1 ]
+check "片付けた記録も履歴からは取り出せる" bash -c 'git -C "$1" log --format=%H satchel-main -- "hosts/machineA/clones/A2/snapshot.gitconfig" | grep -q .' _ "$WORK/backup.git"
 
 echo "== 12. 複数のバックアップ先を名前で管理する (git satchel remote / init -r)"
 git init -q --bare "$WORK/work.git"
@@ -299,7 +299,7 @@ check "無いバックアップ先を指定するとエラー" grep -q 'nothing 
 HOSTNAME=machineF git satchel init -r work >/dev/null
 check "init -r で選んだ名前が記録される" [ "$(git config --local satchel.remote)" = work ]
 HOSTNAME=machineF git satchel backup >/dev/null
-br=$(git -C "$WORK/work.git" for-each-ref --format='%(refname:short)' refs/heads)
+br=$(git -C "$WORK/work.git" for-each-ref --format='%(refname:short)' refs/heads | grep -vx satchel-hosts)
 check "選んだバックアップ先に保存される" [ -n "$br" ]
 check "既定の backup には保存されない" bash -c "! git -C '$WORK/backup.git' rev-parse -q --verify 'refs/heads/$br'"
 git satchel remote rename work work2 >/dev/null 2>&1
@@ -331,12 +331,30 @@ check "worktree の中の入れ子の submodule からは、その worktree を�
 check "その worktree は A と同じ clone として保存される (clone は増えない)" [ "$(git -C "$WORK/backup.git" ls-tree --name-only satchel-main:hosts/machineA/clones | grep -c 'wt2')" -eq 0 ]
 check "その worktree の submodule も worktree ごとに保存される" [ "$(mstree 'hosts/machineA/clones/A/worktrees/A-wt2/submodules/lib/worktrees/@main/submodules/deep/snapshot.gitconfig')" -eq 1 ]
 cd "$WORK/F"
-HOSTNAME=machineF git satchel backup backup >/dev/null 2>&1
+HOSTNAME=machineF git satchel backup backup >/dev/null 2>"$WORK/err" || cat "$WORK/err" >&2
 check "backup <名前> でその回だけ別のバックアップ先に保存する" git -C "$WORK/backup.git" rev-parse -q --verify "refs/heads/$br"
 check "記録したバックアップ先は変わらない" [ "$(git config --local satchel.remote)" = work2 ]
 check "短縮形 git backup にも引数が渡る" bash -c 'HOSTNAME=machineF git backup nothing 2>&1 | grep -q "nothing がありません"'
 check "短縮形 git backup にオプションも渡る" bash -c 'HOSTNAME=machineF git backup --no-snapshot --no-push >/dev/null 2>&1'
 check "restore -r で別のバックアップ先から一覧を読む" bash -c 'HOSTNAME=machineF git satchel restore -r backup | grep -q "machineF/F"'
+
+echo "== 14. 同じ PC 名を複数の端末で使わせない"
+check "PC 名の登録簿がバックアップ先にできている" git -C "$WORK/backup.git" rev-parse -q --verify refs/heads/satchel-hosts
+cd "$WORK/A"
+n=$(git -C "$WORK/backup.git" rev-parse satchel-main)
+if SATCHEL_DEVICE_ID=other-device HOSTNAME=machineA git satchel backup >/dev/null 2>"$WORK/err"; then fail "別の端末が同じ PC 名で backup できてしまった"; fi
+check "別の端末が同じ PC 名を使うとエラーになる" grep -q '別の端末が使っています' "$WORK/err"
+check "空いている名前を案内する" grep -q 'git config --global satchel.host machineA-2' "$WORK/err"
+check "そのときは何も push しない" [ "$(git -C "$WORK/backup.git" rev-parse satchel-main)" = "$n" ]
+check "sync でも調べる" bash -c 'SATCHEL_DEVICE_ID=other-device HOSTNAME=machineA git satchel sync 2>&1 | grep -q "別の端末が使っています"'
+check "名前を変えれば使える" bash -c 'SATCHEL_DEVICE_ID=other-device HOSTNAME=machineA-2 git satchel backup >/dev/null 2>&1'
+check "変えた名前は別の端末のものとして登録される" bash -c '! HOSTNAME=machineA-2 git satchel sync >/dev/null 2>&1'
+git config --global satchel.host machineA
+SATCHEL_DEVICE_ID=third-device bash "$WORK/toolsrc/install.sh" >"$WORK/install.log" 2>&1
+check "install では重ならない名前を選んで設定する" [ "$(git config --global satchel.host)" = machineA-3 ]
+check "選び直したことを表示する" grep -q 'machineA は別の端末が使っているので、この端末は machineA-3 にします' "$WORK/install.log"
+check "install で選んだ名前を登録する" bash -c '! HOSTNAME=x git satchel sync >/dev/null 2>&1'
+git config --global --unset satchel.host
 
 echo
 echo "すべて成功 ($pass 項目)"

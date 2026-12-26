@@ -9,6 +9,8 @@
 
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/registry.sh"
+
 SC_LOG_PREFIX="[satchel]"
 log()  { printf '%s %s\n' "$SC_LOG_PREFIX" "$*"; }
 warn() { printf '%s 警告: %s\n' "$SC_LOG_PREFIX" "$*" >&2; }
@@ -126,6 +128,35 @@ sc_clone_id() {
     printf '%s %s %s\n' "$SC_COMMON_DIR" "$(date +%s)" "$RANDOM$RANDOM$RANDOM" | git hash-object --stdin >"$f"
   fi
   cat "$f"
+}
+
+# 同じ PC 名 (satchel.host) を複数の端末で使っていないか、バックアップ先の登録簿で調べる。
+# sc_check_host_name <登録もする 0|1>: 1 なら、まだ誰も使っていない PC 名をこの端末の名前として登録する
+SC_HOST_CONFIRMED=0   # 1 = この PC 名がこの端末のものだと登録簿で確かめた
+sc_check_host_name() {
+  local reg=$1 host me rc=0 owner
+  host=$(host_label)
+  me=$(sc_device_id)
+  reg_fetch "$SC_REMOTE" || rc=$?
+  if [ "$rc" = 2 ]; then
+    warn "バックアップ先 $SC_REMOTE_NAME につながらないため、PC 名 $host が別の端末と重なっていないか確かめられませんでした"
+    return 0
+  fi
+  owner=$(reg_owner "$host")
+  if [ -n "$owner" ] && [ "$owner" != "$me" ]; then
+    die "PC 名 $host は別の端末が使っています。同じ PC 名を複数の端末で使うことはできません。
+  この端末の名前を変えてから、もう一度実行してください:
+    git config --global satchel.host $(reg_free_name "$host" "$me")"
+  fi
+  [ "$owner" != "$me" ] || { SC_HOST_CONFIRMED=1; return 0; }
+  [ "$reg" = 1 ] || return 0
+  rc=0
+  reg_register "$SC_REMOTE" "$host" "$me" || rc=$?
+  case $rc in
+    0) SC_HOST_CONFIRMED=1; log "PC 名 $host をこの端末の名前としてバックアップ先 $SC_REMOTE_NAME に登録しました" ;;
+    3) die "PC 名 $host はたった今、別の端末が登録しました。git config --global satchel.host <別の名前> で変えてから、もう一度実行してください" ;;
+    *) warn "PC 名 $host を登録できませんでした (次の backup でもう一度試します)" ;;
+  esac
 }
 
 # このローカルリポジトリ (main の worktree) のフォルダ名。clone 名の元にする
