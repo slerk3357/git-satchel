@@ -36,17 +36,32 @@ done
 # この install.sh を取り出したリポジトリの origin を、バックアップ先 backup として登録する
 remote=$(git -C "$here" config --get remote.origin.url 2>/dev/null || true)
 if [ -n "$remote" ]; then
-  old=$(git config --global --get satchel-remote.backup.url || true)
-  git config --global satchel-remote.backup.url "$remote"
+  old=$(git config --global --get satchel.remote-names.backup.url || true)
+  git config --global satchel.remote-names.backup.url "$remote"
   if [ -n "$old" ] && [ "$old" != "$remote" ]; then
     echo "バックアップ先 backup の URL を変えました: $old → $remote"
   else
     echo "バックアップ先 backup: $remote"
   fi
-elif current=$(git config --global --get satchel-remote.backup.url); then
+elif current=$(git config --global --get satchel.remote-names.backup.url); then
   echo "バックアップ先 backup: $current (前回の設定のまま)"
 else
   echo "バックアップ先を決められませんでした。git satchel remote add backup <個人用リポジトリの URL> で登録してください"
 fi
-echo "既定のバックアップ先: $(git config --global --get satchel.defaultRemote || echo backup) (git satchel remote -v で一覧)"
+# この PC の名前を固定する (ネットワークなどで hostname が変わっても同じ PC として扱うため)。
+# すでに設定してあれば変えない
+if host=$(git config --global --get satchel.host); then
+  echo "この PC の名前: $host (前回の設定のまま。変えるなら git config --global satchel.host <名前>)"
+else
+  host=${HOSTNAME:-$(hostname 2>/dev/null || echo unknown)}
+  git config --global satchel.host "$host"
+  echo "この PC の名前: $host"
+fi
+
+echo
+echo "設定した内容 (~/.gitconfig):"
+git config --global --get-regexp '^(satchel\.|alias\.(satchel|backup|sync)$|merge\.satchel-take-theirs\.)' | sed 's/^/  /'
+echo "  (satchel.defaultRemote が無ければ、既定のバックアップ先は backup)"
+echo "スクリプトの置き場所: $dest"
+echo
 echo "使うリポジトリで: git satchel init"

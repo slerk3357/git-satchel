@@ -37,7 +37,8 @@ hosts/<PC名>/clones/<clone名>/
 ```
 
 - clone 名は main の worktree のフォルダ名です。同じ PC で重なったら `-2`、`-3` を付けます。clone の見分けには `.git/satchel/clone-id` を使うので、どの worktree から backup しても同じ clone になります。
-- PC から消した clone の記録は、その PC で次に backup したときに片付けます (バックアップ先ブランチの履歴には残ります)。
+- 別の PC でも、PC 名が同じなら同じ PC の別の clone として並びます (clone-id で見分けます)。
+- PC から消した clone の記録は、`git satchel prune` で片付けます。同じ PC 名の別の PC の clone も「この PC には無い」ように見えるため、自動では片付けません。片付けた記録もバックアップ先ブランチの履歴には残ります。
 
 - bundle には、リモート追跡ブランチ (`origin/...`) にあるコミットは入れず ID だけを参照します。そのため本リポジトリの履歴がまるごと個人用リポジトリに複製されることはありません。取り出す側は先に本リポジトリを `git fetch` しておく必要があります。
 - stash は、Gemini との会話で決めた「スタッシュチェーンを毎回 1 から作り直す」方式です。チェーンは `git stash export` と同じ形式 (空ツリー、`git stash: ` で始まるメッセージ、固定のルート) です。
@@ -65,7 +66,9 @@ git clone --depth 1 <このリポジトリの URL> ~/.git-satchel-tmp && bash ~/
 - `git satchel` を登録する
 - 短縮形 `git backup` と `git sync` を登録する。ただし同じ名前の別名をすでに使っているときや、git-extras の `git sync` のような同じ名前のコマンドがあるときは登録しない
 - **取り出し元のリポジトリの origin を、バックアップ先 `backup` として登録する**。`backup` は既定のバックアップ先なので、このツールを置いたリポジトリがそのままバックアップ先になります
+- **この PC の名前を `satchel.host` に固定する**。そのときの `HOSTNAME` (無ければ `hostname`) を書き込みます。ネットワークなどで hostname が変わっても同じ PC として扱われます。すでに設定してあれば変えません
 - マージドライバ `satchel-take-theirs` を登録する
+- 最後に、設定した内容 (`~/.gitconfig` の satchel 関係の値) とスクリプトの置き場所を表示する
 
 手で設定する場合は `gitconfig.snippet` の内容を `~/.gitconfig` に追記してください。スクリプトは LF 改行が必要です (同梱の `.gitattributes` で指定済み)。
 
@@ -82,7 +85,7 @@ git satchel init -r <名前>             # バックアップ先を名前で選�
 
 このツールは本リポジトリに入れられない分を退避するためのものなので、バックアップ先が本リポジトリ (origin) と同じ URL になっていると、何もせずにエラーで止まります。
 
-ブランチ名を自動の名前から変えたいときは、先に設定します。
+`satchel.branch` は、バックアップ先リポジトリの中でこのリポジトリ用に使うブランチ名です。1 つのバックアップ先に複数のリポジトリを入れるために、リポジトリごとに別のブランチを使います。ふだんは上の自動の名前で足り、設定は要りません。名前を自分で決めたいときだけ、先に設定します。
 
 ```bash
 git config satchel.branch satchel-<名前>
@@ -94,12 +97,17 @@ git config satchel.branch satchel-<名前>
 
 | コマンド | 短縮形 | すること |
 | --- | --- | --- |
-| `git satchel backup` | `git backup` | stash 一覧を他の PC と統合 → この PC の状態を保存 → プッシュ |
-| `git satchel backup --no-snapshot` | | stash 一覧の同期とプッシュだけ |
-| `git satchel backup --no-push` | | プッシュしない |
-| `git satchel sync` | `git sync` | stash 一覧を他の PC と統合するだけ (プッシュしない) |
+| `git satchel backup [<名前>]` | `git backup [<名前>]` | stash 一覧を他の PC と統合 → この PC の状態を保存 → プッシュ |
+| `git satchel backup --no-snapshot` | `git backup --no-snapshot` | stash 一覧の同期とプッシュだけ |
+| `git satchel backup --no-push` | `git backup --no-push` | プッシュしない |
+| `git satchel sync [<名前>]` | `git sync [<名前>]` | stash 一覧を他の PC と統合するだけ (プッシュしない) |
+| `git satchel prune [<名前>] [-n]` | | この PC から無くなった clone の記録を片付ける (`-n` で一覧だけ) |
 | `git satchel remote` | | バックアップ先の一覧と管理 (下を参照) |
 | `git satchel help` | | 使い方を表示 |
+
+- **短縮形:** `git backup` と `git sync` は `git satchel backup` と `git satchel sync` の短縮形で、同じ引数・オプションをすべてそのまま受け取ります (例: `git backup work --no-push`)。
+- **対象のリポジトリ:** カレントディレクトリから自動で決まります。worktree の中ならそのリポジトリを、submodule の中なら親のリポジトリ (いちばん外側) を対象にします。submodule は親と一緒に保存されるためです。
+- **`<名前>`:** `git push <remote>` と同じように、その回だけ使うバックアップ先の名前です (`-r <名前>` / `--backup-remote <名前>` でも同じ)。省略すると `git satchel init` で決めたバックアップ先を使います。
 
 ## バックアップ先を管理する
 
@@ -122,6 +130,7 @@ git submodule update --init --recursive
 git satchel restore                     # バックアップのある PC名/clone名 の一覧
 git satchel restore <PC名>              # その PC の clone すべての状態を取り込む
 git satchel restore <PC名>/<clone名>    # その clone だけ取り込む
+git satchel restore -r <名前> <PC名>    # 別のバックアップ先から取り込む
 ```
 
 取り込むと、次のように見えるようになります。ローカルのブランチや作業ツリーは変わりません。
@@ -135,17 +144,16 @@ git satchel restore <PC名>/<clone名>    # その clone だけ取り込む
 
 | 設定 | 既定 | 意味 |
 | --- | --- | --- |
-| `satchel-remote.<名前>.url` | install 時に `backup` を登録 | バックアップ先リポジトリの URL。`git satchel remote` で管理する |
+| `satchel.remote-names.<名前>.url` | install 時に `backup` を登録 | バックアップ先リポジトリの URL。`git satchel remote` で管理する |
 | `satchel.defaultRemote` | `backup` | 既定のバックアップ先の名前 |
 | `satchel.remote` | `git satchel init` が記録 | このリポジトリが使うバックアップ先の名前。本リポジトリ (origin) と同じ URL のものは使えない |
 | `satchel.branch` | `satchel-<持ち主>-<リポジトリ名>` | バックアップ先のブランチ名。origin が無ければ `satchel-<フォルダ名>` |
-| `satchel.host` | 環境変数 `HOSTNAME`、無ければ `hostname` | この PC の名前。`hosts/<PC名>/` に使う |
-| `satchel.machineId` | 初回に自動で作る (全体の設定) | この PC を見分ける ID。同じ PC 名の別の PC の記録を片付けてしまわないために使う |
+| `satchel.host` | install 時の `HOSTNAME` (無ければ `hostname`) | この PC の名前。`hosts/<PC名>/` に使う |
 | `satchel.baseExclude` | `remotes` | stash の bundle から除くコミット。`all` にすると手元のどの ref にあるコミットも除く (小さくなるが、受け取る側に同じコミットが必要) |
 
 リポジトリごとの設定が全体の設定より優先されます。
 
-PC 名は `satchel.host` の設定、環境変数 `HOSTNAME`、`hostname` コマンドの順に使います。macOS などでネットワークによって PC 名が変わるときは、`git config --global satchel.host <PC名>` で固定してください。
+PC 名は `satchel.host` の設定を使います。install.sh で入れていれば設定済みです。設定が無ければ、環境変数 `HOSTNAME`、`hostname` コマンドの順に使います。
 
 ## 消えたときの戻し方
 
@@ -167,7 +175,7 @@ PC 名は `satchel.host` の設定、環境変数 `HOSTNAME`、`hostname` コマ
 bash test/run-tests.sh
 ```
 
-一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、83 項目を確かめます (実際のリポジトリやネットワークには触れません)。
+一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、96 項目を確かめます (実際のリポジトリやネットワークには触れません)。
 
 ## まだ試せていないこと
 

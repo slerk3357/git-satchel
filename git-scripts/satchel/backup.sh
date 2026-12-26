@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# git satchel backup [--no-snapshot] [--no-push]
+# git satchel backup [<バックアップ先>] [--no-snapshot] [--no-push]
+#   バックアップ先: その回だけ使うバックアップ先の名前 (-r / --backup-remote でも同じ)。省略時は init で決めたもの
 #   1. sync (スタッシュ一覧を他の環境と統合)
 #   2. この環境の状態を satchel ブランチの hosts/<PC名>/clones/<clone名>/ に書き出す
 #      (同じ PC に同じリモートの clone が複数あれば、clone ごとに並べる。clone 名は main の worktree のフォルダ名)
@@ -9,7 +10,6 @@
 #   3. satchel ブランチをプッシュ
 #   作業ツリー・インデックス・ブランチ・スタッシュ一覧は変更しない
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-sc_check_remote
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 snapshot=1
@@ -18,10 +18,14 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --no-snapshot) snapshot=0; shift ;;
     --no-push) push=0; shift ;;
-    -h|--help) sed -n '2,8p' "${BASH_SOURCE[0]}"; exit 0 ;;
-    *) die "不明な引数: $1" ;;
+    -r | --backup-remote) [ $# -ge 2 ] || die "$1 にはバックアップ先の名前が必要です"; sc_use_remote "$2"; shift 2 ;;
+    --backup-remote=*) sc_use_remote "${1#*=}"; shift ;;
+    -h|--help) sed -n '2,12p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -*) die "不明なオプション: $1" ;;
+    *) sc_use_remote "$1"; shift ;;   # git push <remote> と同じく、バックアップ先の名前
   esac
 done
+sc_check_remote
 
 log "バックアップ前に同期します"
 do_sync
@@ -48,22 +52,15 @@ orphan_module_dirs() {
 if [ "$snapshot" = 1 ]; then
   host=$(host_label)
   me=$(sc_clone_id)
-  machine=$(sc_machine_id)
   hostdir=$SC_WT/hosts/$(enc "$host")
   mkdir -p "$hostdir/clones"
 
-  # このPCの clone の記録を見る: 自分の記録を探し、この PC から消えた clone の記録は片付ける
+  # この PC の clone の記録から、自分 (clone-id が同じもの) を探す
   mine=""
   for d in "$hostdir"/clones/*/; do
     [ -f "$d/snapshot.gitconfig" ] || continue
     d=${d%/}
-    id=$(git config -f "$d/snapshot.gitconfig" --get snapshot.cloneid || true)
-    if [ "$id" = "$me" ]; then mine=$d; continue; fi
-    [ "$(git config -f "$d/snapshot.gitconfig" --get snapshot.machineid || true)" = "$machine" ] || continue
-    if ! sc_clone_alive "$(git config -f "$d/snapshot.gitconfig" --get snapshot.gitdir || true)" "$id"; then
-      rm -rf "$d"
-      log "この PC から無くなった clone $(dec "$(basename "$d")") の記録を片付けました"
-    fi
+    [ "$(git config -f "$d/snapshot.gitconfig" --get snapshot.cloneid || true)" = "$me" ] && { mine=$d; break; }
   done
   if [ -z "$mine" ]; then   # 初めての clone: フォルダ名を clone 名にし、重なったら -2, -3, ... を付ける
     base=$(sc_clone_basename); name=$base; n=1
@@ -91,7 +88,6 @@ if [ "$snapshot" = 1 ]; then
   git config -f "$new/snapshot.gitconfig" snapshot.host "$host"
   git config -f "$new/snapshot.gitconfig" snapshot.clone "$clone"
   git config -f "$new/snapshot.gitconfig" snapshot.cloneid "$me"
-  git config -f "$new/snapshot.gitconfig" snapshot.machineid "$machine"
   git config -f "$new/snapshot.gitconfig" snapshot.gitdir "$SC_COMMON_DIR"
   rm -rf "$mine"
   mv "$new" "$mine"

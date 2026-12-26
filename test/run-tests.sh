@@ -42,16 +42,22 @@ git -C "$WORK/toolsrc" remote add origin "$WORK/backup.git"
 bash "$WORK/toolsrc/install.sh" >"$WORK/install.log"
 # Windows では git が /tmp/... を C:/... に直して保存するので、git が保存した値どうしで比べる
 BK_URL=$(git -C "$WORK/toolsrc" config remote.origin.url)
-check "取り出し元の origin がバックアップ先 backup になる" [ "$(git config --global satchel-remote.backup.url)" = "$BK_URL" ]
+check "取り出し元の origin がバックアップ先 backup になる" [ "$(git config --global satchel.remote-names.backup.url)" = "$BK_URL" ]
 check "git satchel remote -v に backup が既定として出る" bash -c 'git satchel remote -v | grep -q "^backup	.*(既定)"'
 check "git satchel が使える" bash -c 'git satchel help | grep -q "git satchel"'
 check "知らないサブコマンドはエラーになる" bash -c '! git satchel nope 2>/dev/null'
 check "短縮形 git backup が登録される" [ "$(git config --global alias.backup)" = '!git satchel backup' ]
 check "自分で決めた git sync は上書きしない" [ "$(git config --global alias.sync)" = '!echo my-own-sync' ]
+check "install 時に satchel.host を固定する" [ -n "$(git config --global satchel.host)" ]
+check "install は設定した内容を表示する" bash -c 'grep -q "設定した内容" "$1" && grep -q "satchel.remote-names.backup.url" "$1" && grep -q "satchel.host" "$1"' _ "$WORK/install.log"
+git config --global satchel.host fixed-name
+bash "$WORK/toolsrc/install.sh" >/dev/null
+check "install し直しても satchel.host は変えない" [ "$(git config --global satchel.host)" = fixed-name ]
 git config --global --unset alias.sync
 mkdir -p "$WORK/fakebin" && printf '#!/bin/sh\necho other-sync\n' >"$WORK/fakebin/git-sync" && chmod +x "$WORK/fakebin/git-sync"
 PATH="$WORK/fakebin:$PATH" bash "$WORK/toolsrc/install.sh" >"$WORK/install.log"
 check "git-sync というコマンドがあれば短縮形を登録しない" bash -c '! git config --global --get alias.sync'
+git config --global --unset satchel.host   # 以降のテストは HOSTNAME で PC を分ける
 git clone -q "$WORK/deep.git" "$WORK/seed-deep" 2>/dev/null
 (cd "$WORK/seed-deep" && echo d >d.txt && git add . && git commit -qm deep && git push -q origin main)
 git clone -q "$WORK/lib.git" "$WORK/seed-lib" 2>/dev/null
@@ -269,8 +275,13 @@ check "別の PC の同じ submodule に、残っていたブランチが届く"
 check "残っていた stash も届く" bash -c "git -C lib stash list --format=%s | grep -q '取り残しの stash'"
 mv "$WORK/A2" "$WORK/A2-moved"
 cd "$WORK/A"
-HOSTNAME=machineA git satchel backup >"$WORK/out" 2>&1
-check "この PC から消えた clone の記録は片付ける" [ "$(mstree 'hosts/machineA/clones/A2/')" -eq 0 ]
+HOSTNAME=machineA git satchel backup >/dev/null 2>&1
+check "backup では消えた clone の記録を勝手に片付けない" [ "$(mstree 'hosts/machineA/clones/A2/snapshot.gitconfig')" -eq 1 ]
+HOSTNAME=machineA git satchel prune -n >"$WORK/out" 2>&1
+check "prune -n で片付けの対象が分かる (消さない)" bash -c 'grep -q "machineA/A2" "$1" && ! grep -q "machineA/A-2" "$1"' _ "$WORK/out"
+check "prune -n では消えない" [ "$(mstree 'hosts/machineA/clones/A2/snapshot.gitconfig')" -eq 1 ]
+HOSTNAME=machineA git satchel prune >/dev/null 2>&1
+check "prune で消えた clone の記録を片付ける" [ "$(mstree 'hosts/machineA/clones/A2/')" -eq 0 ]
 check "残っている clone の記録はそのまま" [ "$(mstree 'hosts/machineA/clones/A-2/snapshot.gitconfig')" -eq 1 ]
 
 echo "== 12. 複数のバックアップ先を名前で管理する (git satchel remote / init -r)"
@@ -295,7 +306,7 @@ git satchel remote rename work work2 >/dev/null 2>&1
 check "rename でこのリポジトリの記録も変わる" [ "$(git config --local satchel.remote)" = work2 ]
 check "rename 後も保存できる" bash -c 'HOSTNAME=machineF git satchel backup >/dev/null 2>&1'
 git satchel remote set-url work2 "$WORK/work.git/" >/dev/null
-check "get-url で URL が分かる" [ "$(git satchel remote get-url work2)" = "$(git config --global satchel-remote.work2.url)" ]
+check "get-url で URL が分かる" [ "$(git satchel remote get-url work2)" = "$(git config --global satchel.remote-names.work2.url)" ]
 git satchel remote set-default work2 >/dev/null
 setup_machine G
 cd "$WORK/G"
@@ -305,6 +316,20 @@ git satchel remote set-default backup >/dev/null
 git satchel remote remove same >/dev/null 2>&1
 check "remove で一覧から消える" bash -c '! git satchel remote | grep -qx same'
 check "--backup-remote の長い形も使える" bash -c 'cd "$1" && HOSTNAME=machineG git satchel init --backup-remote backup >/dev/null && [ "$(git config --local satchel.remote)" = backup ]' _ "$WORK/G"
+
+echo "== 13. 引数の省略と、短縮形への引数"
+cd "$WORK/A/lib"
+HOSTNAME=machineA git satchel backup >/dev/null 2>"$WORK/err" || { cat "$WORK/err" >&2; fail "submodule の中から backup できない"; }
+check "submodule の中で実行すると親のリポジトリが対象になる" grep -q "親のリポジトリ" "$WORK/err"
+cd "$WORK/A/lib/deep"
+check "入れ子の submodule の中からでも同じ" bash -c 'HOSTNAME=machineA git satchel sync 2>&1 >/dev/null | grep -q "親のリポジトリ"'
+cd "$WORK/F"
+HOSTNAME=machineF git satchel backup backup >/dev/null 2>&1
+check "backup <名前> でその回だけ別のバックアップ先に保存する" git -C "$WORK/backup.git" rev-parse -q --verify "refs/heads/$br"
+check "記録したバックアップ先は変わらない" [ "$(git config --local satchel.remote)" = work2 ]
+check "短縮形 git backup にも引数が渡る" bash -c 'HOSTNAME=machineF git backup nothing 2>&1 | grep -q "nothing がありません"'
+check "短縮形 git backup にオプションも渡る" bash -c 'HOSTNAME=machineF git backup --no-snapshot --no-push >/dev/null 2>&1'
+check "restore -r で別のバックアップ先から一覧を読む" bash -c 'HOSTNAME=machineF git satchel restore -r backup | grep -q "machineF/F"'
 
 echo
 echo "すべて成功 ($pass 項目)"

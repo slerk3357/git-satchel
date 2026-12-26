@@ -2,6 +2,7 @@
 # git satchel restore                      : バックアップのある環境 (PC名/clone名) を一覧表示
 # git satchel restore <PC名>               : その PC の clone すべての状態をこのリポジトリに取り込む
 # git satchel restore <PC名>/<clone名>     : その clone だけ取り込む
+#   -r <名前> / --backup-remote <名前>      : その回だけ別のバックアップ先から取り込む
 #   - ブランチ           → refs/remotes/satchel/<PC名>/<clone名>/<ブランチ>  (git branch -r で見える)
 #   - 未コミットの変更   → refs/satchel/hosts/<PC名>/<clone名>/worktrees/<worktree>  (git stash apply --index で戻す)
 #   - submodule          → ローカルで初期化済みの同じパスの submodule に、同じものを入れ子で取り込む
@@ -11,6 +12,18 @@
 #                        → この PC の同じ submodule のリポジトリ (<.git>/modules/...) に、ブランチと stash を取り込む
 #   作業ツリー・インデックス・ローカルブランチは変更しない
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -r | --backup-remote) [ $# -ge 2 ] || die "$1 にはバックアップ先の名前が必要です"; sc_use_remote "$2"; shift 2 ;;
+    --backup-remote=*) sc_use_remote "${1#*=}"; shift ;;
+    -h | --help) sed -n '2,15p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -*) die "不明なオプション: $1" ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+[ "${#args[@]}" -le 1 ] || die "PC名/clone名 は 1 つだけ指定してください"
+set -- ${args[@]+"${args[@]}"}
 sc_check_remote
 
 mkdir -p "$SC_STATE_DIR"

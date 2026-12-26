@@ -18,7 +18,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ -n "$want" ]; then
-  git config --get "satchel-remote.$want.url" >/dev/null ||
+  git config --get "satchel.remote-names.$want.url" >/dev/null ||
     die "バックアップ先 $want がありません。git satchel remote -v で確認し、git satchel remote add $want <URL> で追加してください"
   old=$(git config --local --get satchel.remote || true)
   git config --local satchel.remote "$want"

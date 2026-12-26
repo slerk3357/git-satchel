@@ -18,7 +18,7 @@ git rev-parse --git-dir >/dev/null 2>&1 || die "git リポジトリの中で実�
 
 # ---- 設定 (git config で変更可。リポジトリごとの設定が全体の設定より優先) ----------------
 # バックアップ先: git remote と同じように名前と URL で管理する (git satchel remote で確認・変更)
-#   satchel-remote.<名前>.url : バックアップ先リポジトリの URL (全体の設定に置く)
+#   satchel.remote-names.<名前>.url : バックアップ先リポジトリの URL (全体の設定に置く)
 #   satchel.defaultRemote     : 既定のバックアップ先の名前 (無ければ backup)
 #   satchel.remote            : このリポジトリが使うバックアップ先の名前 (git satchel init が記録する)
 # install.sh は、install.sh を取り出したリポジトリの origin を backup という名前で登録する
@@ -45,12 +45,20 @@ sc_default_remote() { git config --get satchel.defaultRemote 2>/dev/null || echo
 # satchel.remote に名前でなく URL やパスが直接書かれていれば、それをそのまま使う
 sc_load_remote() {
   SC_REMOTE_NAME=$(git config --get satchel.remote 2>/dev/null || sc_default_remote)
-  SC_REMOTE=$(git config --get "satchel-remote.$SC_REMOTE_NAME.url" 2>/dev/null || true)
+  SC_REMOTE=$(git config --get "satchel.remote-names.$SC_REMOTE_NAME.url" 2>/dev/null || true)
   if [ -z "$SC_REMOTE" ]; then
     case "$SC_REMOTE_NAME" in */* | *:* | *\\*) SC_REMOTE=$SC_REMOTE_NAME ;; esac
   fi
 }
 sc_load_remote
+
+# その回だけ使うバックアップ先を名前で選ぶ (git push <remote> と同じ使い方)
+sc_use_remote() {
+  local url
+  url=$(git config --get "satchel.remote-names.$1.url" 2>/dev/null) ||
+    die "バックアップ先 $1 がありません。git satchel remote -v で確認し、git satchel remote add $1 <URL> で追加してください"
+  SC_REMOTE_NAME=$1 SC_REMOTE=$url
+}
 
 # このツールは「本リポジトリにプッシュできない分」の退避用なので、バックアップ先が本リポジトリ (origin) と
 # 同じなら止める。https / ssh / 末尾の .git や / の違いは同じものとして比べる
@@ -118,18 +126,6 @@ sc_clone_id() {
     printf '%s %s %s\n' "$SC_COMMON_DIR" "$(date +%s)" "$RANDOM$RANDOM$RANDOM" | git hash-object --stdin >"$f"
   fi
   cat "$f"
-}
-
-# この PC を見分ける ID (全体の設定の satchel.machineId。初回に作る)。
-# 同じ PC 名の別の PC があっても、互いの clone の記録を片付けてしまわないために使う
-sc_machine_id() {
-  local id
-  id=$(git config --global --get satchel.machineId 2>/dev/null || true)
-  if [ -z "$id" ]; then
-    id=$(printf '%s %s %s\n' "$(host_label)" "$(date +%s)" "$RANDOM$RANDOM$RANDOM" | git hash-object --stdin)
-    git config --global satchel.machineId "$id"
-  fi
-  printf '%s\n' "$id"
 }
 
 # このローカルリポジトリ (main の worktree) のフォルダ名。clone 名の元にする
