@@ -88,7 +88,13 @@ SC_ROOT_IDENT="git stash <git@stash> 1000684800 +0000"
 # ---- 小物 ---------------------------------------------------------------------
 empty_tree() { git mktree </dev/null; }
 
-host_label() { printf '%s' "${HOSTNAME:-$(hostname 2>/dev/null || echo unknown)}"; }
+# PC 名: satchel.host の設定 → 環境変数 HOSTNAME → hostname コマンドの順に使う
+# (同じ PC に同じリモートの clone が 2 つあるときや、macOS でネットワークによって名前が変わるときに設定する)
+host_label() {
+  local h
+  h=$(git config --get satchel.host 2>/dev/null || true)
+  printf '%s' "${h:-${HOSTNAME:-$(hostname 2>/dev/null || echo unknown)}}"
+}
 
 now() { date '+%Y-%m-%d %H:%M:%S'; }
 

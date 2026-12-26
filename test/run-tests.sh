@@ -221,5 +221,17 @@ check "設定が無ければ install 時のバックアップ先に、satchel-<�
 git -C "$WORK/E" remote set-url origin git@github.com:slerk3357/fish-lang.git
 check "ssh の URL でも同じブランチ名になる" [ "$(defaults "$WORK/E")" = "$BK_URL satchel-slerk3357-fish-lang" ]
 
+echo "== 10. 同じ PC にある同じリモートの 2 つ目の clone (satchel.host で PC 名を分ける)"
+head_a=$(cfgget machineA snapshot.head)
+setup_machine A2
+cd "$WORK/A2"
+git config satchel.host machineA-2
+echo second-clone >>a.txt
+HOSTNAME=machineA git satchel init >/dev/null
+HOSTNAME=machineA git satchel backup >/dev/null
+check "satchel.host の名前で保存される" [ "$(mstree 'hosts/machineA-2/snapshot.gitconfig')" -eq 1 ]
+check "同じ HOSTNAME の 1 つ目の clone の保存は上書きされない" [ "$(cfgget machineA snapshot.head)" = "$head_a" ]
+check "一覧にどちらも出る" bash -c 'out=$(git satchel restore); echo "$out" | grep -q "machineA-2" && echo "$out" | grep -qw machineA'
+
 echo
 echo "すべて成功 ($pass 項目)"

@@ -110,9 +110,15 @@ git satchel restore <PC名>              # その PC の状態を取り込む
 | --- | --- | --- |
 | `satchel.remote` | install 時の取り出し元の origin | バックアップ先。リモート名か URL。本リポジトリ (origin) と同じものは使えない |
 | `satchel.branch` | `satchel-<持ち主>-<リポジトリ名>` | バックアップ先のブランチ名。origin が無ければ `satchel-<フォルダ名>` |
+| `satchel.host` | 環境変数 `HOSTNAME`、無ければ `hostname` | この PC の名前。`hosts/<PC名>/` に使う |
 | `satchel.baseExclude` | `remotes` | stash の bundle から除くコミット。`all` にすると手元のどの ref にあるコミットも除く (小さくなるが、受け取る側に同じコミットが必要) |
 
-リポジトリごとの設定が全体の設定より優先されます。PC 名は環境変数 `HOSTNAME` (無ければ `hostname`) です。
+リポジトリごとの設定が全体の設定より優先されます。
+
+PC 名は `satchel.host` の設定、環境変数 `HOSTNAME`、`hostname` コマンドの順に使います。次のようなときは `satchel.host` を設定してください。
+
+- 同じ PC に、同じリモートの clone が 2 つ以上あるとき: 2 つ目の clone で `git config satchel.host <PC名>-2` のように別の名前にします。stash は共有したまま、ほかの状態は別々に保存されます。
+- macOS などで、ネットワークによって PC 名が変わるとき: `git config --global satchel.host <PC名>` で固定します。
 
 ## 消えたときの戻し方
 
@@ -134,7 +140,7 @@ git satchel restore <PC名>              # その PC の状態を取り込む
 bash test/run-tests.sh
 ```
 
-一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、52 項目を確かめます (実際のリポジトリやネットワークには触れません)。
+一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、55 項目を確かめます (実際のリポジトリやネットワークには触れません)。
 
 ## まだ試せていないこと
 
