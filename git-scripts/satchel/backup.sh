@@ -8,6 +8,7 @@
 #   作業ツリー・インデックス・ブランチ・スタッシュ一覧は変更しない
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 sc_check_remote
+sc_check_host_owner
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 snapshot=1
@@ -31,6 +32,8 @@ if [ "$snapshot" = 1 ]; then
   rm -rf "$new"
   bash "$script_dir/snapshot-repo.sh" "$new" "$hostdir" 0
   git config -f "$new/snapshot.gitconfig" snapshot.host "$host"
+  git config -f "$new/snapshot.gitconfig" snapshot.cloneid "$(sc_clone_id)"
+  git config -f "$new/snapshot.gitconfig" snapshot.gitdir "$SC_COMMON_DIR"
   rm -rf "$hostdir"
   mkdir -p "$SC_WT/hosts"
   mv "$new" "$hostdir"

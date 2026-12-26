@@ -5,6 +5,7 @@
 #   - リモートにあるスタッシュとローカルのスタッシュを合わせて refs/stash を作り直す
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 sc_check_remote
+sc_check_host_owner
 
 mkdir -p "$SC_STATE_DIR"
 ensure_merge_driver

@@ -117,7 +117,7 @@ git satchel restore <PC名>              # その PC の状態を取り込む
 
 PC 名は `satchel.host` の設定、環境変数 `HOSTNAME`、`hostname` コマンドの順に使います。次のようなときは `satchel.host` を設定してください。
 
-- 同じ PC に、同じリモートの clone が 2 つ以上あるとき: 2 つ目の clone で `git config satchel.host <PC名>-2` のように別の名前にします。stash は共有したまま、ほかの状態は別々に保存されます。
+- 同じ PC に、同じリモートの clone が 2 つ以上あるとき: 2 つ目以降の clone で `git satchel init` / `backup` / `sync` を実行すると、保存を上書きしないようにエラーで止まり、この設定を案内します。案内どおり `git config satchel.host <PC名>-2` のように別の名前にすれば、stash は共有したまま、ほかの状態は別々に保存されます。前にその名前で保存していた clone を消したり作り直したりしたときは、エラーにならず新しい clone が引き継ぎます。
 - macOS などで、ネットワークによって PC 名が変わるとき: `git config --global satchel.host <PC名>` で固定します。
 
 ## 消えたときの戻し方
@@ -140,7 +140,7 @@ PC 名は `satchel.host` の設定、環境変数 `HOSTNAME`、`hostname` コマ
 bash test/run-tests.sh
 ```
 
-一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、55 項目を確かめます (実際のリポジトリやネットワークには触れません)。
+一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、61 項目を確かめます (実際のリポジトリやネットワークには触れません)。
 
 ## まだ試せていないこと
 

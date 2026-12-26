@@ -225,13 +225,28 @@ echo "== 10. 同じ PC にある同じリモートの 2 つ目の clone (satchel
 head_a=$(cfgget machineA snapshot.head)
 setup_machine A2
 cd "$WORK/A2"
-git config satchel.host machineA-2
 echo second-clone >>a.txt
+n=$(git stash list | wc -l)
+if HOSTNAME=machineA git satchel init >/dev/null 2>"$WORK/err"; then fail "2 つ目の clone が同じ PC 名で init できてしまった"; fi
+check "2 つ目の clone はエラーで止まる" grep -q 'すでにバックアップしています' "$WORK/err"
+check "エラーで satchel.host の設定を案内する" grep -q 'git config satchel.host machineA-2' "$WORK/err"
+check "止まったときスタッシュ一覧は変わらない" [ "$(git stash list | wc -l)" -eq "$n" ]
+git config satchel.host machineA-2
 HOSTNAME=machineA git satchel init >/dev/null
 HOSTNAME=machineA git satchel backup >/dev/null
 check "satchel.host の名前で保存される" [ "$(mstree 'hosts/machineA-2/snapshot.gitconfig')" -eq 1 ]
 check "同じ HOSTNAME の 1 つ目の clone の保存は上書きされない" [ "$(cfgget machineA snapshot.head)" = "$head_a" ]
 check "一覧にどちらも出る" bash -c 'out=$(git satchel restore); echo "$out" | grep -q "machineA-2" && echo "$out" | grep -qw machineA'
+setup_machine A3
+cd "$WORK/A3"
+git config satchel.host machineA-2
+if HOSTNAME=machineA git satchel backup >/dev/null 2>"$WORK/err"; then fail "3 つ目の clone が machineA-2 を上書きできてしまった"; fi
+check "satchel.host が他の clone と重なってもエラーになる" grep -q 'git config satchel.host machineA-2-2' "$WORK/err"
+mv "$WORK/A2" "$WORK/A2-moved"
+HOSTNAME=machineA git satchel init >/dev/null 2>"$WORK/err"
+check "前の clone が無くなっていれば引き継ぐ" grep -q '引き継ぎます' "$WORK/err"
+HOSTNAME=machineA git satchel backup >/dev/null 2>&1
+check "引き継いだあとは保存できる" [ "$(cfgget machineA-2 snapshot.gitdir)" = "$(cd "$(git rev-parse --git-common-dir)" && pwd)" ]
 
 echo
 echo "すべて成功 ($pass 項目)"
