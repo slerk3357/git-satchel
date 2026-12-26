@@ -15,6 +15,25 @@ reg_enc() {
     -e 's/?/%3F/g' -e 's/"/%22/g' -e 's/</%3C/g' -e 's/>/%3E/g' -e 's/|/%7C/g'
 }
 
+reg_dec() {
+  printf '%s' "$1" | sed -e 's|%2F|/|g' -e 's/%5C/\\/g' -e 's/%3A/:/g' -e 's/%2A/*/g' -e 's/%3F/?/g' \
+    -e 's/%22/"/g' -e 's/%3C/</g' -e 's/%3E/>/g' -e 's/%7C/|/g' -e 's/%25/%/g'
+}
+
+# reg_names_of <端末の ID>: その端末が登録している PC 名を並べる (リネーム前の古い名前も含む)
+reg_names_of() {
+  local f tmp
+  git rev-parse -q --verify "$SC_REG_REF" >/dev/null || return 0
+  tmp=$(mktemp)
+  git ls-tree --name-only "$SC_REG_REF" | while IFS= read -r f; do
+    case "$f" in *.gitconfig) ;; *) continue ;; esac
+    git cat-file blob "$SC_REG_REF:$f" >"$tmp" 2>/dev/null || continue
+    if [ "$(git config -f "$tmp" --get host.id || true)" = "$1" ]; then reg_dec "${f%.gitconfig}"; printf '\n'; fi
+  done
+  rm -f "$tmp"
+  return 0
+}
+
 # この端末の ID (テストでは SATCHEL_DEVICE_ID で差し替えられる)
 sc_device_id() {
   [ -z "${SATCHEL_DEVICE_ID:-}" ] || { printf '%s\n' "$SATCHEL_DEVICE_ID"; return; }

@@ -58,18 +58,44 @@ if [ "$snapshot" = 1 ]; then
 
   # この PC の clone の記録から自分 (clone-id が同じもの) を探し、この PC から無くなった clone の記録は片付ける。
   # PC 名は端末ごとに 1 つ (登録簿で確かめる) なので、記録したパスに同じ clone-id の clone が無ければ消えたと分かる。
-  # 登録簿で確かめられなかったとき (つながらないなど) は片付けない
-  mine=""
-  for d in "$hostdir"/clones/*/; do
-    [ -f "$d/snapshot.gitconfig" ] || continue
-    d=${d%/}
-    id=$(git config -f "$d/snapshot.gitconfig" --get snapshot.cloneid || true)
-    if [ "$id" = "$me" ]; then mine=$d; continue; fi
-    [ "$SC_HOST_CONFIRMED" = 1 ] || continue
-    if ! sc_clone_alive "$(git config -f "$d/snapshot.gitconfig" --get snapshot.gitdir || true)" "$id"; then
-      rm -rf "$d"
-      log "この PC から無くなった clone $(dec "$(basename "$d")") の記録を片付けました"
-    fi
+  # この端末がリネーム前に使っていた PC 名 (登録簿でこの端末のもの) の記録も同じように見て、自分の記録は新しい名前の下へ移す。
+  # 登録簿で確かめられなかったとき (つながらないなど) は、今の PC 名の下だけを見て、片付けもしない
+  mine="" old_mine=""
+  dirs=("$hostdir")
+  if [ "$SC_HOST_CONFIRMED" = 1 ]; then
+    while IFS= read -r o; do
+      [ -n "$o" ] && [ "$o" != "$host" ] && [ -d "$SC_WT/hosts/$(enc "$o")/clones" ] && dirs+=("$SC_WT/hosts/$(enc "$o")")
+    done < <(reg_names_of "$(sc_device_id)")
+  fi
+  for hd in "${dirs[@]}"; do
+    for d in "$hd"/clones/*/; do
+      [ -f "$d/snapshot.gitconfig" ] || continue
+      d=${d%/}
+      id=$(git config -f "$d/snapshot.gitconfig" --get snapshot.cloneid || true)
+      if [ "$id" = "$me" ]; then
+        if [ "$hd" = "$hostdir" ]; then mine=$d; else old_mine=$d; fi
+        continue
+      fi
+      [ "$SC_HOST_CONFIRMED" = 1 ] || continue
+      if ! sc_clone_alive "$(git config -f "$d/snapshot.gitconfig" --get snapshot.gitdir || true)" "$id"; then
+        rm -rf "$d"
+        log "この PC から無くなった clone $(dec "$(basename "$d")") の記録を片付けました"
+      fi
+    done
+  done
+  if [ -n "$mine" ] && [ -n "$old_mine" ]; then rm -rf "$old_mine"; old_mine=""; fi   # 移し終わっている古い記録
+  if [ -z "$mine" ] && [ -n "$old_mine" ]; then   # リネーム前の名前の下にあった自分の記録を引き継ぐ
+    base=$(sc_clone_basename); name=$base; n=1   # 新しい PC 名の下で、フォルダ名から付け直す
+    while [ -e "$hostdir/clones/$(enc "$name")" ]; do n=$((n + 1)); name=$base-$n; done
+    mkdir -p "$hostdir/clones"
+    mv "$old_mine" "$hostdir/clones/$(enc "$name")"
+    mine=$hostdir/clones/$(enc "$name")
+    log "PC 名が変わったので、$(dec "$(basename "$(dirname "$(dirname "$old_mine")")")")/$(dec "$(basename "$old_mine")") の記録を $host/$name に移しました"
+  fi
+  # 空になった古い PC 名のフォルダを消す
+  for hd in "${dirs[@]}"; do
+    [ "$hd" = "$hostdir" ] && continue
+    [ -n "$(ls -A "$hd/clones" 2>/dev/null)" ] || rm -rf "$hd"
   done
   if [ -z "$mine" ]; then   # 初めての clone: フォルダ名を clone 名にし、重なったら -2, -3, ... を付ける
     base=$(sc_clone_basename); name=$base; n=1

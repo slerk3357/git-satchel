@@ -102,6 +102,7 @@ git config satchel.branch satchel-<名前>
 | `git satchel sync [<名前>]` | `git sync [<名前>]` | stash 一覧を他の PC と統合するだけ (プッシュしない) |
 | `git satchel prune [<名前>] [-n]` | | この PC から無くなった clone の記録を片付ける。backup でも自動で片付けるので、先に一覧だけ見たいとき (`-n`) に使う |
 | `git satchel remote` | | バックアップ先の一覧と管理 (下を参照) |
+| `git satchel host [rename <新しい名前>]` | | この PC の名前を表示する・変える (「PC 名」を参照) |
 | `git satchel help` | | 使い方を表示 |
 
 - **短縮形:** `git backup` と `git sync` は `git satchel backup` と `git satchel sync` の短縮形で、同じ引数・オプションをすべてそのまま受け取ります (例: `git backup work --no-push`)。
@@ -161,6 +162,9 @@ PC 名は `satchel.host` の設定を使います。install.sh で入れてい�
 - **調べるとき:** `git satchel init`・`sync`・`backup`・`prune` のたびに調べます。別の端末の PC 名だったら、何もせずにエラーで止まり、空いている名前を案内します (例: `git config --global satchel.host <PC名>-2`)。`satchel.host` をあとから変えた場合も、次に実行したときに調べます。
 - **登録するとき:** push をする `init`・`backup`・`prune` で、まだ誰も使っていない PC 名をこの端末のものとして登録します。install では登録しません。バックアップ先ごとに登録簿があります。
 - **端末の ID:** OS の機械 ID (Linux の `/etc/machine-id`、macOS の IOPlatformUUID、Windows の MachineGuid) をハッシュにしたものです。元の値はバックアップ先に出しません。取れない環境では `~/.git-scripts/satchel/device-id` に作った乱数を使います。`~/.gitconfig` を別の端末にコピーしても、端末の ID は同じになりません。
+- **リネーム:** `git satchel host rename <新しい名前>` で変えます。新しい名前が別の端末のものでないかを、登録してあるバックアップ先すべてで確かめてから、全体の設定を書き換えます。この時点では何も push しません。`git config --global satchel.host <新しい名前>` で直接変えてもかまいません。
+  - **記録の引き継ぎ:** どちらの場合も、各リポジトリで次に `git satchel backup` したときに、新しい名前を登録します。この端末が古い名前で保存していた clone の記録は、新しい名前の下へ移します。移す前の記録は履歴から取り出せます。
+  - **古い名前:** 移し終わっていないリポジトリがあるうちに別の端末に取られないよう、この端末のものとして登録簿に残します。
 - **つながらないとき:** バックアップ先につながらず登録簿を読めないときは、警告だけ出して続けます。そのときは、消えた clone の記録の片付けはしません。
 
 ## 消えたときの戻し方
@@ -183,7 +187,7 @@ PC 名は `satchel.host` の設定を使います。install.sh で入れてい�
 bash test/run-tests.sh
 ```
 
-一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、112 項目を確かめます (実際のリポジトリやネットワークには触れません)。
+一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、128 項目を確かめます (実際のリポジトリやネットワークには触れません)。
 
 ## まだ試せていないこと
 

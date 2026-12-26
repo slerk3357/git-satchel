@@ -17,6 +17,7 @@ usage() {
                               PC 名なしで一覧、ありでその PC (の clone) の状態を取り込む
   prune [<名前>] [-n]         この PC から無くなった clone の記録を片付ける (-n で一覧だけ)
   remote [-v]                 バックアップ先の一覧。add / rename / remove / get-url / set-url / set-default で管理する
+  host [rename <新しい名前>]  この PC の名前を表示する・変える (記録は次の backup で新しい名前へ移す)
   help                        この説明を表示する
 
 worktree や submodule の中で実行しても、親のリポジトリ (いちばん外側) を対象にします。
@@ -50,6 +51,7 @@ cmd=${1:-help}
 case "$cmd" in
   init | sync | backup | restore | prune) goto_top; exec bash "$dir/$cmd.sh" "$@" ;;
   remote) exec bash "$dir/remote.sh" "$@" ;;
+  host) exec bash "$dir/host.sh" "$@" ;;
   help | -h | --help) usage ;;
   *) printf '[satchel] エラー: 知らないサブコマンドです: %s\n\n' "$cmd" >&2; usage >&2; exit 1 ;;
 esac

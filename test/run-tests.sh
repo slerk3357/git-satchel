@@ -251,6 +251,7 @@ check "2 回目も同じ A-2 に保存される (A-3 は作らない)" [ "$(mstr
 git config satchel.host machineX
 HOSTNAME=machineA git satchel backup >/dev/null
 check "satchel.host を設定するとその PC 名で保存される" [ "$(mstree 'hosts/machineX/clones/A/snapshot.gitconfig')" -eq 1 ]
+check "前の PC 名の下の記録は新しい名前の下へ移る" [ "$(mstree 'hosts/machineA/clones/A-2/')" -eq 0 ]
 
 echo "== 11. チェックアウト外に残った submodule のリポジトリ"
 cd "$WORK/A2"
@@ -282,7 +283,7 @@ check "prune -n では消えない" [ "$(mstree 'hosts/machineA/clones/A2/snapsh
 HOSTNAME=machineA git satchel backup >"$WORK/out" 2>&1
 check "backup で、この PC から消えた clone の記録を片付ける" [ "$(mstree 'hosts/machineA/clones/A2/')" -eq 0 ]
 check "片付けたことを表示する" grep -q 'A2 の記録を片付けました' "$WORK/out"
-check "残っている clone の記録はそのまま" [ "$(mstree 'hosts/machineA/clones/A-2/snapshot.gitconfig')" -eq 1 ]
+check "残っている clone の記録はそのまま" [ "$(mstree 'hosts/machineX/clones/A/snapshot.gitconfig')" -eq 1 ]
 check "片付けた記録も履歴からは取り出せる" bash -c 'git -C "$1" log --format=%H satchel-main -- "hosts/machineA/clones/A2/snapshot.gitconfig" | grep -q .' _ "$WORK/backup.git"
 
 echo "== 12. 複数のバックアップ先を名前で管理する (git satchel remote / init -r)"
@@ -356,6 +357,32 @@ check "install では重ならない名前を選んで設定する" [ "$(git con
 check "選び直したことを表示する" grep -q 'machineA は別の端末が使っているので、この端末は machineA-3 にします' "$WORK/install.log"
 check "install だけではバックアップ先に何も登録しない" [ -z "$(git -C "$WORK/backup.git" ls-tree --name-only satchel-hosts machineA-3.gitconfig)" ]
 check "最初の init で登録する" bash -c 'cd "$1" && SATCHEL_DEVICE_ID=third-device git satchel init >/dev/null 2>&1 && git -C "$2" ls-tree --name-only satchel-hosts | grep -qx machineA-3.gitconfig' _ "$WORK/G" "$WORK/backup.git"
+git config --global --unset satchel.host
+
+echo "== 15. PC 名のリネーム"
+cd "$WORK/A"
+git config --global satchel.host machineA
+HOSTNAME=whatever git satchel backup >/dev/null 2>&1
+check "git satchel host で今の PC 名が分かる" [ "$(git satchel host)" = machineA ]
+check "別の端末の名前にはリネームできない" bash -c 'git satchel host rename machineA-2 2>&1 | grep -q "別の端末が使っています"'
+check "使えない文字の名前にはリネームできない" bash -c '! git satchel host rename "bad name" 2>/dev/null'
+reg_before=$(git -C "$WORK/backup.git" rev-parse satchel-hosts)
+git satchel host rename machineR >/dev/null
+check "リネームすると全体の設定が変わる" [ "$(git config --global satchel.host)" = machineR ]
+check "リネームだけでは何も push しない" [ "$(git -C "$WORK/backup.git" rev-parse satchel-hosts)" = "$reg_before" ]
+git satchel backup >"$WORK/out" 2>&1
+check "次の backup で記録が新しい名前の下へ移る" [ "$(mstree 'hosts/machineR/clones/A/snapshot.gitconfig')" -eq 1 ]
+check "古い名前の下の自分の記録は無くなる" [ "$(mstree 'hosts/machineA/clones/A/')" -eq 0 ]
+check "移したことを表示する" grep -q '記録を machineR/A に移しました' "$WORK/out"
+check "ほかの PC 名の下の clone の記録はそのまま" [ "$(mstree 'hosts/machineX/clones/A/snapshot.gitconfig')" -eq 1 ]
+check "新しい名前が登録される" bash -c 'git -C "$1" ls-tree --name-only satchel-hosts | grep -qx machineR.gitconfig' _ "$WORK/backup.git"
+check "古い名前もこの端末のものとして残す" bash -c 'git -C "$1" ls-tree --name-only satchel-hosts | grep -qx machineA.gitconfig' _ "$WORK/backup.git"
+check "移す前の記録は履歴から取り出せる" bash -c 'git -C "$1" log --format=%H satchel-main -- hosts/machineA/clones/A/snapshot.gitconfig | grep -q .' _ "$WORK/backup.git"
+check "一覧に新しい名前で出る" bash -c 'git satchel restore | grep -qx "  machineR/A"'
+git config --global satchel.host machineS
+git satchel backup >/dev/null 2>&1
+check "git config で直接変えても次の backup で移る" [ "$(mstree 'hosts/machineS/clones/A/snapshot.gitconfig')" -eq 1 ]
+check "直前の名前の下からも無くなる (空のフォルダも消す)" [ "$(mstree 'hosts/machineR/')" -eq 0 ]
 git config --global --unset satchel.host
 
 echo
