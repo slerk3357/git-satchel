@@ -29,7 +29,6 @@ elif ! git config --local --get satchel.remote >/dev/null; then
 fi
 log "バックアップ先: $SC_REMOTE_NAME ($SC_REMOTE)"
 sc_check_remote
-sc_check_host_owner
 
 mkdir -p "$SC_STATE_DIR"
 ensure_merge_driver

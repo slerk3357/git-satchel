@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# git satchel restore            : バックアップのある環境 (ホスト名) を一覧表示
-# git satchel restore <ホスト名> : その環境の状態をこのリポジトリに取り込む
-#   - ブランチ           → refs/remotes/satchel/<ホスト名>/<ブランチ>  (git branch -r で見える)
-#   - 未コミットの変更   → refs/satchel/hosts/<ホスト名>/worktrees/<worktree>  (git stash apply --index で戻す)
+# git satchel restore                      : バックアップのある環境 (PC名/clone名) を一覧表示
+# git satchel restore <PC名>               : その PC の clone すべての状態をこのリポジトリに取り込む
+# git satchel restore <PC名>/<clone名>     : その clone だけ取り込む
+#   - ブランチ           → refs/remotes/satchel/<PC名>/<clone名>/<ブランチ>  (git branch -r で見える)
+#   - 未コミットの変更   → refs/satchel/hosts/<PC名>/<clone名>/worktrees/<worktree>  (git stash apply --index で戻す)
 #   - submodule          → ローカルで初期化済みの同じパスの submodule に、同じものを入れ子で取り込む
-#                          (submodule のスタッシュは、まだ無いものだけ git stash store で追加する)
+#                          (submodule のスタッシュは、まだ無いものだけ git stash store で追加する)。
+#                          この PC で初期化されていなければ取り込まないので、git submodule update --init のあと再実行する
+#   - チェックアウト外に残っていた submodule のリポジトリ
+#                        → この PC の同じ submodule のリポジトリ (<.git>/modules/...) に、ブランチと stash を取り込む
 #   作業ツリー・インデックス・ローカルブランチは変更しない
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 sc_check_remote
@@ -20,39 +24,49 @@ else
 fi
 top=$(git rev-parse --show-toplevel)
 
-list_hosts() {
-  git ls-tree --name-only "$src:hosts" 2>/dev/null | while IFS= read -r h; do dec "$h"; printf '\n'; done
+list_clones() { # <PC名 (enc 済み)> の clone 名 (enc 済み) を並べる
+  git ls-tree --name-only "$src:hosts/$1/clones" 2>/dev/null || true
 }
 
 if [ $# -eq 0 ]; then
-  hosts=$(list_hosts)
-  [ -n "$hosts" ] || { log "まだどの環境のバックアップもありません"; exit 0; }
-  log "バックアップのある環境:"
-  printf '%s\n' "$hosts" | sed 's/^/  /'
-  log "取り込むには: git satchel restore <ホスト名>"
+  out=$(git ls-tree --name-only "$src:hosts" 2>/dev/null | while IFS= read -r h; do
+      list_clones "$h" | while IFS= read -r c; do printf '%s/%s\n' "$(dec "$h")" "$(dec "$c")"; done
+    done)
+  [ -n "$out" ] || { log "まだどの環境のバックアップもありません"; exit 0; }
+  log "バックアップのある環境 (PC名/clone名):"
+  printf '%s\n' "$out" | sed 's/^/  /'
+  log "取り込むには: git satchel restore <PC名> (その PC の clone すべて) または git satchel restore <PC名>/<clone名>"
   exit 0
 fi
 
-host=$1
+host=${1%%/*}
+want=""
+case "$1" in */*) want=${1#*/} ;; esac
 hdir=hosts/$(enc "$host")
-git cat-file -e "$src:$hdir/snapshot.gitconfig" 2>/dev/null || die "$host のバックアップがありません (git satchel restore で一覧を確認できます)"
+clones=$(list_clones "$(enc "$host")")
+[ -n "$clones" ] || die "$host のバックアップがありません (git satchel restore で一覧を確認できます)"
+if [ -n "$want" ]; then
+  printf '%s\n' "$clones" | grep -qxF -- "$(enc "$want")" || die "$host/$want のバックアップがありません (git satchel restore で一覧を確認できます)"
+  clones=$(enc "$want")
+fi
 hostref=$(ref_safe "$host")
 
-# restore_repo <リポジトリ> <satchel ブランチ 内のディレクトリ> <ref 用の名前> <表示用の名前>
+# restore_repo <リポジトリ> <satchel ブランチ内のディレクトリ> <ref 用の名前> <表示用の名前> [<git dir>]
+#   git dir を渡すと、作業ツリーの無いリポジトリ (チェックアウト外の submodule) として扱う
 restore_repo() {
-  local repo=$1 dir=$2 name=$3 label=$4
+  local repo=$1 dir=$2 name=$3 label=$4 gd=${5:-}
   local cfg bundle
+  rg() { if [ -n "$gd" ]; then git --git-dir="$gd" --work-tree="$gd" "$@"; else git -C "$repo" "$@"; fi; }
   cfg=$(mktemp "$SC_STATE_DIR/restore-cfg.XXXXXX")
   bundle=$(mktemp "$SC_STATE_DIR/restore-bundle.XXXXXX")
   git cat-file blob "$src:$dir/snapshot.gitconfig" >"$cfg"
   git cat-file blob "$src:$dir/snapshot.bundle" >"$bundle" 2>/dev/null || : >"$bundle"
 
   log "[$label]"
-  if git -C "$repo" bundle list-heads "$bundle" >/dev/null 2>&1 &&
-     [ -n "$(git -C "$repo" bundle list-heads "$bundle" 2>/dev/null)" ]; then
-    if ! git -C "$repo" fetch -q --no-tags --no-recurse-submodules "$bundle" "+$SC_SNAPSHOT_REF:refs/satchel/hosts/$name/snapshot" 2>"$SC_STATE_DIR/fetch-error.log"; then
+  if [ -n "$(rg bundle list-heads "$bundle" 2>/dev/null)" ]; then
+    if ! rg fetch -q --no-tags --no-recurse-submodules "$bundle" "+$SC_SNAPSHOT_REF:refs/satchel/hosts/$name/snapshot" 2>"$SC_STATE_DIR/fetch-error.log"; then
       cat "$SC_STATE_DIR/fetch-error.log" >&2
-      git -C "$repo" bundle verify "$bundle" >&2 || true
+      rg bundle verify "$bundle" >&2 || true
       warn "$label: 前提となるコミットがありません。先に git fetch (submodule なら git -C <パス> fetch) してから再実行してください"
       rm -f "$cfg" "$bundle"
       return 1
@@ -62,8 +76,8 @@ restore_repo() {
   local key val bname sha n
   while read -r key sha; do
     bname=${key#branch.}; bname=${bname%.commit}
-    if git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null; then
-      git -C "$repo" update-ref "$SC_RESTORED_NS/$name/$bname" "$sha"
+    if rg cat-file -e "$sha^{commit}" 2>/dev/null; then
+      rg update-ref "$SC_RESTORED_NS/$name/$bname" "$sha"
       n=$(git config -f "$cfg" "branch.$bname.unpushed" || echo 0)
       printf '  ブランチ %-24s 未プッシュ %s 件%s\n' "$bname" "$n" \
         "$( [ "$(git config -f "$cfg" "branch.$bname.published" || true)" = false ] && echo ' (未 publish)' )"
@@ -75,16 +89,16 @@ restore_repo() {
     id=${key#worktree.}; id=${id%.changes}
     path=$(git config -f "$cfg" "worktree.$id.path" || true)
     wref=refs/satchel/hosts/$name/worktrees/$(ref_safe "$id")
-    git -C "$repo" update-ref "$wref" "$val"
+    rg update-ref "$wref" "$val"
     printf '  未コミットの変更 (%s): git checkout %s && git stash apply --index %s\n' \
-      "$path" "$(git -C "$repo" rev-parse --short "$val^1")" "$wref"
+      "$path" "$(rg rev-parse --short "$val^1")" "$wref"
   done < <(git config -f "$cfg" --get-regexp '^worktree\..*\.changes$' || true)
 
   local have added=0
-  have=$(git -C "$repo" log -g --format=%H refs/stash -- 2>/dev/null || true)
+  have=$(rg log -g --format=%H refs/stash -- 2>/dev/null || true)
   while read -r key val; do
     if ! printf '%s\n' "$have" | grep -qx "$val"; then
-      git -C "$repo" stash store -m "$(git -C "$repo" log -1 --format=%s "$val")" "$val"
+      rg stash store -m "$(rg log -1 --format=%s "$val")" "$val"
       added=$((added + 1))
     fi
   done < <(git config -f "$cfg" --get-regexp '^stash\.id$' || true)
@@ -99,11 +113,33 @@ restore_repo() {
     if [ -e "$subrepo/.git" ]; then
       restore_repo "$subrepo" "$dir/worktrees/$(enc "$id")/submodules/$(enc "$sub")" "$subname" "$label/$sub" || true
     else
-      warn "$label/$sub: この環境では submodule が初期化されていません (git submodule update --init してから再実行してください)"
+      warn "$label/$sub: この環境では submodule が初期化されていません。git submodule update --init --recursive のあと、もう一度 git satchel restore を実行すると取り込めます"
     fi
   done < <(git config -f "$cfg" --get-regexp '^worktree\..*\.submodule$' || true)
+
+  # チェックアウト外に残っていた submodule のリポジトリ: この PC の同じ submodule のリポジトリに取り込む
+  local rel target oname common
+  common=$(cd "$repo" && cd "$(git rev-parse --git-common-dir)" && pwd)
+  while read -r key rel; do
+    oname=$name; target=$common/$rel
+    case "$rel" in
+      worktrees/*/modules/*)   # 別の worktree 用だったものは、main の worktree 用の同じ submodule に取り込む
+        local wt=${rel#worktrees/}; wt=${wt%%/*}
+        oname=$name@$(ref_safe "$wt")
+        [ -d "$target/objects" ] || target=$common/modules/${rel#worktrees/*/modules/} ;;
+    esac
+    if [ -d "$target/objects" ]; then
+      restore_repo "$repo" "$dir/orphans/$(enc "$rel")" "$oname" "$label/$rel (チェックアウト外)" "$target" || true
+    else
+      warn "$label/$rel: この環境には同じ submodule のリポジトリがありません。git submodule update --init で作ったあと、もう一度 git satchel restore を実行すると取り込めます"
+    fi
+  done < <([ -n "$gd" ] || git config -f "$cfg" --get-regexp '^snapshot\.orphan$' || true)
   rm -f "$cfg" "$bundle"
 }
 
-restore_repo "$top" "$hdir" "$hostref" "$host"
-log "取り込みました。ブランチは satchel/$hostref/<ブランチ> として見えます (例: git switch -c <名前> satchel/$hostref/<ブランチ>)"
+while IFS= read -r c; do
+  [ -n "$c" ] || continue
+  clone=$(dec "$c")
+  restore_repo "$top" "$hdir/clones/$c" "$hostref/$(ref_safe "$clone")" "$host/$clone"
+done <<<"$clones"
+log "取り込みました。ブランチは satchel/$hostref/<clone名>/<ブランチ> として見えます (例: git switch -c <名前> satchel/$hostref/<clone名>/<ブランチ>)"

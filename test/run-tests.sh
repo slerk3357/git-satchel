@@ -28,7 +28,7 @@ state() { # 作業ツリーとインデックスの状態 (ファイル内容込
 }
 mstree() { git -C "$WORK/backup.git" ls-tree -r --name-only "${2:-satchel-main}" | grep -c -- "$1" || true; }
 # Windows の git.exe は /dev/fd/... (プロセス置換) を開けないので、いったんファイルに書き出す
-cfgget() { git -C "$WORK/backup.git" show "satchel-main:hosts/$1/snapshot.gitconfig" >"$WORK/cfgget.tmp" && git config -f "$WORK/cfgget.tmp" "$2"; }
+cfgget() { git -C "$WORK/backup.git" show "satchel-main:hosts/${1%%/*}/clones/${1#*/}/snapshot.gitconfig" >"$WORK/cfgget.tmp" && git config -f "$WORK/cfgget.tmp" "$2"; }
 
 # ---- 用意: submodule の入れ子 (本リポジトリ ← lib ← deep) ---------------------------
 for r in deep lib origin backup; do git init -q --bare "$WORK/$r.git"; done
@@ -90,11 +90,11 @@ check "2 つ目の worktree もそのまま" [ "$before_wt2" = "$(state "$WORK/A
 check "submodule lib・deep もそのまま" [ "$before_sub" = "$(git -C lib status --porcelain; git -C lib diff; git -C lib/deep diff)" ]
 check "スタッシュ一覧は増えない (1 件のまま)" [ "$(git stash list | wc -l)" -eq 1 ]
 check "本リポジトリ (origin) には何も push していない" [ "$(git -C "$WORK/origin.git" for-each-ref | wc -l)" -eq 1 ]
-check "未プッシュの main を記録 (1 件)" [ "$(cfgget machineA branch.main.unpushed)" = 1 ]
-check "未 publish の feature を記録" [ "$(cfgget machineA branch.feature.published)" = false ]
-check "main worktree の変更を記録" cfgget machineA worktree.@main.changes
-check "2 つ目の worktree の変更を記録" cfgget machineA worktree.A-wt2.changes
-check "submodule lib を入れ子で保存" [ "$(mstree 'hosts/machineA/worktrees/@main/submodules/lib/snapshot.gitconfig')" -eq 1 ]
+check "未プッシュの main を記録 (1 件)" [ "$(cfgget machineA/A branch.main.unpushed)" = 1 ]
+check "未 publish の feature を記録" [ "$(cfgget machineA/A branch.feature.published)" = false ]
+check "main worktree の変更を記録" cfgget machineA/A worktree.@main.changes
+check "2 つ目の worktree の変更を記録" cfgget machineA/A worktree.A-wt2.changes
+check "submodule lib を入れ子で保存" [ "$(mstree 'hosts/machineA/clones/A/worktrees/@main/submodules/lib/snapshot.gitconfig')" -eq 1 ]
 check "lib の中の deep も入れ子で保存" [ "$(mstree 'submodules/lib/worktrees/@main/submodules/deep/snapshot.gitconfig')" -eq 1 ]
 
 echo "== 2. 変化が無ければコミットは増えない"
@@ -127,17 +127,17 @@ HOSTNAME=machineB git satchel init >/dev/null
 check "B にスタッシュが届く" [ "$(stashes "$WORK/B")" = "$(stashes "$WORK/A")" ]
 check "一覧に machineA が出る" bash -c "HOSTNAME=machineB git satchel restore | grep -q machineA"
 HOSTNAME=machineB git satchel restore machineA >"$WORK/restore.log"
-check "未プッシュの main が届く" [ "$(git rev-parse satchel/machineA/main)" = "$(git -C "$WORK/A" rev-parse main)" ]
-check "未 publish の feature が届く" [ "$(git rev-parse satchel/machineA/feature)" = "$(git -C "$WORK/A" rev-parse feature)" ]
-check "2 つ目の worktree の topic ブランチも届く" git rev-parse -q --verify satchel/machineA/topic
-w=refs/satchel/hosts/machineA/worktrees/@main
+check "未プッシュの main が届く" [ "$(git rev-parse satchel/machineA/A/main)" = "$(git -C "$WORK/A" rev-parse main)" ]
+check "未 publish の feature が届く" [ "$(git rev-parse satchel/machineA/A/feature)" = "$(git -C "$WORK/A" rev-parse feature)" ]
+check "2 つ目の worktree の topic ブランチも届く" git rev-parse -q --verify satchel/machineA/A/topic
+w=refs/satchel/hosts/machineA/A/worktrees/@main
 git checkout -q "$w^1" && git stash apply -q --index "$w"
 check "main worktree の変更を再現できる (ignore 対象以外)" [ "$(state "$WORK/B")" = "$(cd "$WORK/A" && mv ignored.log "$WORK/ig" && state . ; mv "$WORK/ig" ignored.log)" ]
 git reset -q --hard && git clean -qfd && git switch -q main
-check "submodule lib に lib-work ブランチが届く" [ "$(git -C lib rev-parse satchel/machineA/lib-work)" = "$(git -C "$WORK/A/lib" rev-parse lib-work)" ]
+check "submodule lib に lib-work ブランチが届く" [ "$(git -C lib rev-parse satchel/machineA/A/lib-work)" = "$(git -C "$WORK/A/lib" rev-parse lib-work)" ]
 check "submodule lib のスタッシュが届く" bash -c "git -C lib stash list --format=%s | grep -q 'lib のスタッシュ'"
-check "submodule lib の未コミットの変更が届く" git -C lib rev-parse -q --verify refs/satchel/hosts/machineA/worktrees/@main
-d=refs/satchel/hosts/machineA/worktrees/@main
+check "submodule lib の未コミットの変更が届く" git -C lib rev-parse -q --verify refs/satchel/hosts/machineA/A/worktrees/@main
+d=refs/satchel/hosts/machineA/A/worktrees/@main
 git -C lib/deep checkout -q "$d^1" && git -C lib/deep stash apply -q --index "$d"
 check "deep の変更を戻すと A と同じ内容" diff -q lib/deep/d.txt "$WORK/A/lib/deep/d.txt"
 git -C lib/deep checkout -q -- .
@@ -155,7 +155,7 @@ cd "$WORK/B"
 HOSTNAME=machineB git satchel sync >/dev/null
 check "B も同じ一覧になる" [ "$(stashes "$WORK/B")" = "$(stashes "$WORK/A")" ]
 check "置き換え前の一覧を保険の ref に残している" git rev-parse -q --verify refs/satchel/previous-stashes
-check "B の状態は hosts/machineB に別に保存される" [ "$(mstree 'hosts/machineB/snapshot.gitconfig')" -eq 1 ]
+check "B の状態は hosts/machineB に別に保存される" [ "$(mstree 'hosts/machineB/clones/B/snapshot.gitconfig')" -eq 1 ]
 
 echo "== 6. 未プッシュのコミットの上で作ったスタッシュ"
 check "A のスタッシュ (未プッシュの main の上) が B で取り出せる" git -C "$WORK/B" stash show -p 'stash@{0}'
@@ -181,8 +181,8 @@ check "空白入りのパスでも初期化でき、スタッシュが届く" [ 
 git checkout -q --detach
 echo detached >>../a.txt
 HOSTNAME=machineC git satchel backup >/dev/null
-check "detached HEAD・サブディレクトリからでも保存できる" [ "$(cfgget machineC worktree.@main.branch)" = detached ]
-check "その変更も記録される" cfgget machineC worktree.@main.changes
+check "detached HEAD・サブディレクトリからでも保存できる" [ "$(cfgget "machineC/C dir" worktree.@main.branch)" = detached ]
+check "その変更も記録される" cfgget "machineC/C dir" worktree.@main.changes
 check "保存後も変更は作業ツリーに残っている" grep -qx detached ../a.txt
 n=$(git stash list | wc -l)
 git config satchel.remote "$WORK/存在しない.git"
@@ -221,34 +221,57 @@ check "設定が無ければ install 時のバックアップ先に、satchel-<�
 git -C "$WORK/E" remote set-url origin git@github.com:slerk3357/fish-lang.git
 check "ssh の URL でも同じブランチ名になる" [ "$(defaults "$WORK/E")" = "$BK_URL satchel-slerk3357-fish-lang" ]
 
-echo "== 10. 同じ PC にある同じリモートの 2 つ目の clone (satchel.host で PC 名を分ける)"
-head_a=$(cfgget machineA snapshot.head)
+echo "== 10. 同じ PC にある同じリモートの clone を clones/<フォルダ名>/ に並べる"
+head_a=$(cfgget machineA/A snapshot.head)
 setup_machine A2
 cd "$WORK/A2"
 echo second-clone >>a.txt
-n=$(git stash list | wc -l)
-if HOSTNAME=machineA git satchel init >/dev/null 2>"$WORK/err"; then fail "2 つ目の clone が同じ PC 名で init できてしまった"; fi
-check "2 つ目の clone はエラーで止まる" grep -q 'すでにバックアップしています' "$WORK/err"
-check "エラーで satchel.host の設定を案内する" grep -q 'git config satchel.host machineA-2' "$WORK/err"
-check "止まったときスタッシュ一覧は変わらない" [ "$(git stash list | wc -l)" -eq "$n" ]
-git config satchel.host machineA-2
 HOSTNAME=machineA git satchel init >/dev/null
 HOSTNAME=machineA git satchel backup >/dev/null
-check "satchel.host の名前で保存される" [ "$(mstree 'hosts/machineA-2/snapshot.gitconfig')" -eq 1 ]
-check "同じ HOSTNAME の 1 つ目の clone の保存は上書きされない" [ "$(cfgget machineA snapshot.head)" = "$head_a" ]
-check "一覧にどちらも出る" bash -c 'out=$(git satchel restore); echo "$out" | grep -q "machineA-2" && echo "$out" | grep -qw machineA'
-setup_machine A3
-cd "$WORK/A3"
-git config satchel.host machineA-2
-if HOSTNAME=machineA git satchel backup >/dev/null 2>"$WORK/err"; then fail "3 つ目の clone が machineA-2 を上書きできてしまった"; fi
-check "satchel.host が他の clone と重なってもエラーになる" grep -q 'git config satchel.host machineA-2-2' "$WORK/err"
-mv "$WORK/A2" "$WORK/A2-moved"
-HOSTNAME=machineA git satchel init >/dev/null 2>"$WORK/err"
-check "前の clone が無くなっていれば引き継ぐ" grep -q '引き継ぎます' "$WORK/err"
-HOSTNAME=machineA git satchel backup >/dev/null 2>&1
-check "引き継いだあとは保存できる" [ "$(cfgget machineA-2 snapshot.cloneid)" = "$(cat .git/satchel/clone-id)" ]
+check "2 つ目の clone もエラーにならず clones/A2 に保存される" [ "$(mstree 'hosts/machineA/clones/A2/snapshot.gitconfig')" -eq 1 ]
+check "1 つ目の clone の保存は上書きされない" [ "$(cfgget machineA/A snapshot.head)" = "$head_a" ]
+check "一覧に machineA/A と machineA/A2 が出る" bash -c 'out=$(git satchel restore); echo "$out" | grep -qx "  machineA/A" && echo "$out" | grep -qx "  machineA/A2"'
+setup_machine other/A
+cd "$WORK/other/A"
+echo same-folder-name >>a.txt
+HOSTNAME=machineA git satchel init >/dev/null
+HOSTNAME=machineA git satchel backup >/dev/null
+check "フォルダ名が重なる clone は A-2 になる" [ "$(mstree 'hosts/machineA/clones/A-2/snapshot.gitconfig')" -eq 1 ]
+HOSTNAME=machineA git satchel backup >/dev/null
+check "2 回目も同じ A-2 に保存される (A-3 は作らない)" [ "$(mstree 'hosts/machineA/clones/A-3/')" -eq 0 ]
+git config satchel.host machineX
+HOSTNAME=machineA git satchel backup >/dev/null
+check "satchel.host を設定するとその PC 名で保存される" [ "$(mstree 'hosts/machineX/clones/A/snapshot.gitconfig')" -eq 1 ]
 
-echo "== 11. 複数のバックアップ先を名前で管理する (git satchel remote / init -r)"
+echo "== 11. チェックアウト外に残った submodule のリポジトリ"
+cd "$WORK/A2"
+git -C lib switch -q -c lib-left
+git -C lib commit -q --allow-empty -m "lib に残す未プッシュ"
+echo left >lib/left.txt && git -C lib add left.txt && git -C lib stash push -qm "取り残しの stash"
+git switch -q -c nosub
+git rm -q -f lib && git commit -qm "submodule を外す"
+check "外したあとも .git/modules/lib は残っている" test -d .git/modules/lib
+HOSTNAME=machineA git satchel backup >/dev/null
+check "チェックアウト外の lib が orphans に保存される" [ "$(mstree 'hosts/machineA/clones/A2/orphans/modules%2Flib/snapshot.gitconfig')" -eq 1 ]
+check "そのブランチの未プッシュを記録" [ "$(cfgget 'machineA/A2/orphans/modules%2Flib' branch.lib-left.unpushed)" = 1 ]
+check "その stash も記録" cfgget 'machineA/A2/orphans/modules%2Flib' stash.id
+check "保存するものが無い deep は保存しない" [ "$(mstree 'orphans/modules%2Flib%2Fmodules%2Fdeep/')" -eq 0 ]
+git -C "$WORK/other/A" submodule deinit -q -f lib
+(cd "$WORK/other/A" && HOSTNAME=machineA git satchel backup >/dev/null)
+cfgget machineX/A snapshot.host >/dev/null
+check "初期化されていない submodule は記録しない" bash -c '! git config -f "$1" --get-regexp "submodule|uninitialized" >/dev/null' _ "$WORK/cfgget.tmp"
+check "deinit で残った lib も、保存するものが無ければ保存しない" [ "$(mstree 'hosts/machineX/clones/A/orphans/')" -eq 0 ]
+cd "$WORK/B"
+HOSTNAME=machineB git satchel restore machineA/A2 >/dev/null
+check "別の PC の同じ submodule に、残っていたブランチが届く" [ "$(git -C lib rev-parse satchel/machineA/A2/lib-left)" = "$(git --git-dir="$WORK/A2/.git/modules/lib" --work-tree="$WORK/A2/.git/modules/lib" rev-parse lib-left)" ]
+check "残っていた stash も届く" bash -c "git -C lib stash list --format=%s | grep -q '取り残しの stash'"
+mv "$WORK/A2" "$WORK/A2-moved"
+cd "$WORK/A"
+HOSTNAME=machineA git satchel backup >"$WORK/out" 2>&1
+check "この PC から消えた clone の記録は片付ける" [ "$(mstree 'hosts/machineA/clones/A2/')" -eq 0 ]
+check "残っている clone の記録はそのまま" [ "$(mstree 'hosts/machineA/clones/A-2/snapshot.gitconfig')" -eq 1 ]
+
+echo "== 12. 複数のバックアップ先を名前で管理する (git satchel remote / init -r)"
 git init -q --bare "$WORK/work.git"
 git satchel remote add work "$WORK/work.git" >/dev/null
 check "remote add で追加され一覧に出る" bash -c 'git satchel remote | grep -qx work'

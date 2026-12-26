@@ -120,30 +120,26 @@ sc_clone_id() {
   cat "$f"
 }
 
-# 同じ PC 名で、同じリモートの別のローカルリポジトリがすでにバックアップしていたら止める
-# (同じ PC に同じリモートの clone が 2 つ以上あると hosts/<PC名>/ を上書きし合うため)。
-# 前に保存したローカルリポジトリがもう無い (消した・作り直した) ときは、このリポジトリが引き継ぐ
-sc_check_host_owner() {
-  local host me cfg ref rec_id rec_dir
-  host=$(host_label)
-  me=$(sc_clone_id)
-  cfg=$(mktemp "$SC_STATE_DIR/owner.XXXXXX")
-  fetch_remote_branch >/dev/null 2>&1 || true
-  for ref in "$SC_REMOTE_REF" "refs/heads/$SC_BRANCH"; do
-    git cat-file blob "$ref:hosts/$(enc "$host")/snapshot.gitconfig" >"$cfg" 2>/dev/null && break
-    : >"$cfg"
-  done
-  rec_id=$(git config -f "$cfg" --get snapshot.cloneid || true)
-  rec_dir=$(git config -f "$cfg" --get snapshot.gitdir || true)
-  rm -f "$cfg"
-  if [ -z "$rec_id" ] || [ "$rec_id" = "$me" ]; then return 0; fi
-  if [ -n "$rec_dir" ] && [ "$(cat "$rec_dir/satchel/clone-id" 2>/dev/null || true)" = "$rec_id" ]; then
-    die "この PC ($host) では、同じリモートの別のローカルリポジトリ ($(dirname "$rec_dir")) がすでにバックアップしています。
-  このリポジトリには別の PC 名を付けてから、もう一度実行してください:
-    git config satchel.host $host-2"
+# この PC を見分ける ID (全体の設定の satchel.machineId。初回に作る)。
+# 同じ PC 名の別の PC があっても、互いの clone の記録を片付けてしまわないために使う
+sc_machine_id() {
+  local id
+  id=$(git config --global --get satchel.machineId 2>/dev/null || true)
+  if [ -z "$id" ]; then
+    id=$(printf '%s %s %s\n' "$(host_label)" "$(date +%s)" "$RANDOM$RANDOM$RANDOM" | git hash-object --stdin)
+    git config --global satchel.machineId "$id"
   fi
-  warn "前に $host として保存していたローカルリポジトリが見つからないため、このリポジトリが引き継ぎます"
+  printf '%s\n' "$id"
 }
+
+# このローカルリポジトリ (main の worktree) のフォルダ名。clone 名の元にする
+sc_clone_basename() {
+  local d=$SC_COMMON_DIR
+  if [ "$(basename "$d")" = .git ]; then basename "$(dirname "$d")"; else basename "$d" .git; fi
+}
+
+# 記録した clone がまだこの PC にあるか: sc_clone_alive <gitdir> <clone-id>
+sc_clone_alive() { [ -n "$1" ] && [ "$(cat "$1/satchel/clone-id" 2>/dev/null || true)" = "$2" ]; }
 
 # パスをファイル名 1 つに収める (/ と %、Windows でファイル名に使えない文字をエスケープ)
 enc() {

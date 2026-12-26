@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # 内部用 (git satchel backup から呼ばれる): カレントのリポジトリの「この環境にしか無いもの」を書き出す
-#   snapshot-repo.sh <出力先> <前回の出力先> <stash も含める 0|1>
+#   snapshot-repo.sh <出力先> <前回の出力先> <stash も含める 0|1> [gitdir-only]
+#   gitdir-only: 作業ツリーの無いリポジトリ (チェックアウト外に残った submodule。GIT_DIR で指定) 用。
+#                ブランチと stash だけを書き出し、worktree と submodule は見ない
 #
 # 出力先に作るもの:
 #   snapshot.gitconfig : ブランチ・worktree・submodule・(stash) の一覧
@@ -9,7 +11,7 @@
 #   worktrees/<id>/submodules/<パス>/ : 初期化済みの submodule ごとに同じ形で入れ子に作る
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-out=$1 prev=$2 with_stash=${3:-0}
+out=$1 prev=$2 with_stash=${3:-0} mode=${4:-}
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 mkdir -p "$out" "$SC_STATE_DIR"
 cfg=$out/snapshot.gitconfig
@@ -35,8 +37,14 @@ while IFS=$'\t' read -r ref sha upstream; do
   [ "$n" -eq 0 ] || printf '%s\n' "$sha" >>"$plist"
 done < <(git for-each-ref --format='%(refname)%09%(objectname)%09%(upstream)' refs/heads)
 
+# ---- 作業ツリーの無いリポジトリ: どのブランチにも無い HEAD (detached) のコミットも残す ------
+if [ "$mode" = gitdir-only ] && head=$(git rev-parse -q --verify HEAD 2>/dev/null) && [ "$(unpushed_count "$head")" -ne 0 ]; then
+  git config -f "$cfg" head.commit "$head"
+  printf '%s\n' "$head" >>"$plist"
+fi
+
 # ---- worktree ごとの未コミットの変更と submodule ------------------------------------
-while IFS=$'\t' read -r wt_path wt_head wt_branch; do
+[ "$mode" = gitdir-only ] || while IFS=$'\t' read -r wt_path wt_head wt_branch; do
   [ "$wt_branch" = "refs/heads/$SC_BRANCH" ] && continue
   [ -d "$wt_path" ] || { warn "worktree $wt_path が見つからないため省略します"; continue; }
   # submodule では worktree list が .git/modules/... を返すので、実際の作業ツリーに直す
@@ -69,9 +77,7 @@ while IFS=$'\t' read -r wt_path wt_head wt_branch; do
       rel=worktrees/$id/submodules/$(enc "$sub")
       git config -f "$cfg" --add "worktree.$id.submodule" "$sub"
       (cd "$wt_path/$sub" && bash "$script_dir/snapshot-repo.sh" "$out/$rel" "$prev/$rel" 1)
-    else
-      git config -f "$cfg" --add "worktree.$id.uninitialized" "$sub"
-    fi
+    fi   # 初期化されていない submodule は保存するものが無いので記録しない
   done < <(git -C "$wt_path" ls-files -s -z)
 done < <(git worktree list --porcelain | awk '
   function flush() { if (path != "" && !bare) printf "%s\t%s\t%s\n", path, head, branch; path = ""; head = ""; branch = ""; bare = 0 }
