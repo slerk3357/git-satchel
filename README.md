@@ -47,7 +47,7 @@ hosts/<PC名>/
 このツールを置いた自分用のリポジトリを一時的に取り出して `install.sh` を実行します。取り出したものは、入れたら消して構いません。
 
 ```bash
-git clone --depth 1 <このリポジトリの URL> ~/satchel-tmp && bash ~/satchel-tmp/install.sh && rm -rf ~/satchel-tmp
+git clone --depth 1 <このリポジトリの URL> ~/.git-satchel-tmp && bash ~/.git-satchel-tmp/install.sh && rm -rf ~/.git-satchel-tmp
 ```
 
 `install.sh` がすること:
