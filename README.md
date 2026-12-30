@@ -1,4 +1,4 @@
-# satchel: まだ本リポジトリに入れられない分を、自分用にまるごとバックアップする
+# git-satchel: まだ本リポジトリに入れられない分を、自分用にまるごとバックアップする
 
 本リポジトリにはまだコミット・プッシュできない分を、自分用の別リポジトリにまとめて保存し、ほかの PC で取り出せるようにする git のサブコマンド `git satchel` です。Gemini との 8 件の会話で決めた設計を土台にしています。
 
@@ -68,7 +68,7 @@ git clone --depth 1 <このリポジトリの URL> ~/.git-satchel-tmp && bash ~/
 - **この PC の名前を `satchel.host` に固定する**。そのときの `HOSTNAME` (無ければ `hostname`) を書き込みます。ネットワークなどで hostname が変わっても同じ PC として扱われます。すでに設定してあれば、その名前を使います。どちらの場合も、バックアップ先の登録簿を読み、別の端末がその名前を使っていれば `<名前>-2` のように空いている名前に変えます。install はバックアップ先を読むだけで、何も push しません (PC 名の登録は最初の `git satchel init` か `backup` で行います)
 - マージドライバ `satchel-take-theirs` を登録する
 - 入力補完を使えるように、`~/.bashrc` に読み込みの行を 1 行足す (すでにあれば足さない。「入力補完」を参照)
-- 最後に、設定した内容 (`~/.gitconfig` の satchel 関係の値) とスクリプトの置き場所を表示する
+- 最後に、設定した内容 (`~/.gitconfig` の git-satchel 関係の値) とスクリプトの置き場所を表示する
 
 手で設定する場合は `gitconfig.snippet` の内容を `~/.gitconfig` に追記してください。スクリプトは LF 改行が必要です (同梱の `.gitattributes` で指定済み)。
 
@@ -104,7 +104,7 @@ git config satchel.branch satchel-<名前>
 | `git satchel prune [<名前>] [-n]` | | この PC から無くなった clone の記録を片付ける。backup でも自動で片付けるので、先に一覧だけ見たいとき (`-n`) に使う |
 | `git satchel remote` | | バックアップ先の一覧と管理 (下を参照) |
 | `git satchel host [rename \| list \| release]` | | この PC の名前を表示する・変える。登録簿の一覧と、古い名前の手放し (「PC 名」を参照) |
-| `git satchel config list \| get \| set \| unset` | | satchel の設定を `git config` と同じ使い方で読む・変える。`get --all --show-scope` で今いる場所から見た重なりを出す (「設定」を参照) |
+| `git satchel config list \| get \| set \| unset` | | git-satchel の設定を `git config` と同じ使い方で読む・変える。`get --all --show-scope` で今いる場所から見た重なりを出す (「設定」を参照) |
 | `git satchel help` | | 使い方を表示 |
 
 - **push の前の取り込み:** バックアップ先に push する操作 (`backup`・`prune`・PC 名の登録) は、いつも先にバックアップ先の最新を取り込んで反映してから push します。取り込んだあとに別の端末が先に push していて断られたときは、自動でもう一度取り込んでから push し直します。
@@ -158,7 +158,7 @@ git satchel restore -r <名前> <PC名>    # 別のバックアップ先から�
 
 ### `git satchel config` で確かめる・変える
 
-`git satchel config` は `git config` と同じ使い方で、satchel の設定 (`satchel.*`) を読み書きします。
+`git satchel config` は `git config` と同じ使い方で、git-satchel の設定 (`satchel.*`) を読み書きします。
 
 ```
 git satchel config list [--local | --global] [--show-scope] [--show-origin] [--name-only]
@@ -169,11 +169,11 @@ git satchel config unset [--local | --global] <名前>
 
 - **古い形:** `git config` の古い形も使えます。`<名前>` で読み、`<名前> <値>` で書きます。`--get`・`--get-all`・`--unset`・`--unset-all`・`-l` (`--list`) も同じ意味です。
 - **名前:** `host`・`remote`・`defaultRemote`・`branch`・`baseExclude` です。`satchel.host` のように `satchel.` を付けてもよく、大文字・小文字は区別しません。`remote-names.<バックアップ先>.url` は読むだけで、変えるときは `git satchel remote` を使います。
-- **書く場所:** `set`・`unset` は `git config` と同じく、指定が無ければ `--local` に書きます。`--local` は satchel の対象のリポジトリ、`--global` は `~/.gitconfig` です。`branch` はリポジトリごとに分ける名前なので、`--global` には書けません。
+- **書く場所:** `set`・`unset` は `git config` と同じく、指定が無ければ `--local` に書きます。`--local` は git-satchel の対象のリポジトリ、`--global` は `~/.gitconfig` です。`branch` はリポジトリごとに分ける名前なので、`--global` には書けません。
 
 #### 今いる場所から見た設定の重なり
 
-satchel の操作は、submodule の中にいても、satchel の対象のリポジトリ (いちばん外側) で `git config --get` した値を使います。`get --all` は、その値を決める候補を、優先度の低いものから順にすべて出します。最後の行が使われる値です (`git config` と同じ)。
+git-satchel の操作は、submodule の中にいても、git-satchel の対象のリポジトリ (いちばん外側) で `git config --get` した値を使います。`get --all` は、その値を決める候補を、優先度の低いものから順にすべて出します。最後の行が使われる値です (`git config` と同じ)。
 
 ```
 $ cd ~/work/app/lib/deep
@@ -188,20 +188,20 @@ local	file:/home/me/work/app/.git/config	satchel-me-app2
 
 | スコープ | 意味 |
 | --- | --- |
-| `submodule` | 今いる場所から見て、satchel の対象より内側のリポジトリの設定。satchel は使わない |
-| `superproject` | satchel の対象より外側のリポジトリの設定。satchel は使わない |
+| `submodule` | 今いる場所から見て、git-satchel の対象より内側のリポジトリの設定。git-satchel は使わない |
+| `superproject` | git-satchel の対象より外側のリポジトリの設定。git-satchel は使わない |
 | `default` | どこにも設定が無いときの既定の値。`--show-origin` で、何から決めたかが出る |
 | `system`・`global`・`local`・`worktree`・`command` | 対象のリポジトリから見た `git config` のスコープ (`git config --show-scope` と同じ)。`command` は `git -c` で渡した値 |
 
 `list` も同じスコープで、すべての設定を `名前=値` で並べます。`get --local` や `list --global` のようにスコープを指定すると、そこだけを読みます (既定の値は出しません)。
 
-#### satchel が求める値
+#### git-satchel が求める値
 
 次の名前は `get` で読むだけの値です。
 
 | 名前 | 中身 |
 | --- | --- |
-| `location` | 今いる場所から外側へ、リポジトリ・worktree・submodule のどれに当たるか。今いる場所と satchel の対象に印が付く |
+| `location` | 今いる場所から外側へ、リポジトリ・worktree・submodule のどれに当たるか。今いる場所と git-satchel の対象に印が付く |
 | `backupPath` | 今いる場所が保存される所 (`<バックアップ先>:<ブランチ>:hosts/<PC名>/clones/<clone名>/...`) |
 | `remoteUrl` | 使われるバックアップ先の URL |
 | `deviceId` | この端末の ID |
@@ -271,3 +271,7 @@ bash test/run-tests.sh
 
 - Git 2.51 以降の `git stash import` との組み合わせ (形式は git のソースに合わせてあります)。
 - 手元の Windows・macOS の PC での実行 (GitHub Actions の Windows・Ubuntu・macOS、Git 2.56 ではテストが通っています)。
+
+## ライセンス
+
+MIT License です。全文は [LICENSE](LICENSE) にあります。
