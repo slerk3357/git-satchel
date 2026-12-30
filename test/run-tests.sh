@@ -491,7 +491,9 @@ if [ -n "$gc" ]; then
     __git_wrap__git_main
     printf "%s\n" "${COMPREPLY[@]}"' _ "$gc" "$HOME/.git-scripts/satchel/completion.bash" >"$WORK/comp.out" 2>"$WORK/comp.err" || true
   if grep -qx "remotes " "$WORK/comp.out"; then ok "git の補完から git satchel の候補が出る ($gc)"
-  else echo "補完スクリプト: $gc / bash $BASH_VERSION"; cat "$WORK/comp.out" "$WORK/comp.err" >&2; fail "git の補完から git satchel の候補が出る"; fi
+  else echo "補完スクリプト: $gc / bash $BASH_VERSION"; cat "$WORK/comp.out" "$WORK/comp.err" >&2
+    bash -c '. "$1"; . "$2"; COMP_WORDS=(git satchel config base-exclude ""); COMP_CWORD=4; COMP_LINE="git satchel config base-exclude "; COMP_POINT=${#COMP_LINE}
+      set -x; __git_wrap__git_main' _ "$gc" "$HOME/.git-scripts/satchel/completion.bash" 2>&1 | tail -60 >&2; fail "git の補完から git satchel の候補が出る"; fi
 else
   echo "  (git の補完スクリプトが見つからないので、bash の補完への組み込みは試していません)"
 fi
