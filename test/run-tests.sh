@@ -60,6 +60,25 @@ git config --global --unset alias.sync
 mkdir -p "$WORK/fakebin" && printf '#!/bin/sh\necho other-sync\n' >"$WORK/fakebin/git-sync" && chmod +x "$WORK/fakebin/git-sync"
 PATH="$WORK/fakebin:$PATH" bash "$WORK/toolsrc/install.sh" >"$WORK/install.log"
 check "git-sync というコマンドがあれば短縮形を登録しない" bash -c '! git config --global --get alias.sync'
+# 誰でも読めるリポジトリをバックアップ先にしない (テストでは $WORK/public.git だけを「公開」とみなす)
+git init -q --bare "$WORK/public.git"
+printf '#!/bin/sh\ncase "$1" in *public.git) exit 0 ;; esac\nexit 1\n' >"$WORK/probe" && chmod +x "$WORK/probe"
+export SATCHEL_PUBLIC_PROBE=$WORK/probe
+mkdir "$WORK/toolpub" && cp -R "$REPO/install.sh" "$REPO/git-scripts" "$WORK/toolpub/"
+git -C "$WORK/toolpub" init -q && git -C "$WORK/toolpub" remote add origin "$WORK/public.git"
+if bash "$WORK/toolpub/install.sh" >"$WORK/install.log" 2>&1; then fail "公開リポジトリの origin から入れられてしまった"; else ok "公開リポジトリの origin はバックアップ先にせず、install を止める"; fi
+check "止めた理由を表示する" grep -q '誰でも読めるリポジトリなので、バックアップ先にしません' "$WORK/install.log"
+check "止めたときは設定を何も変えない" [ "$(git config --global satchel.remote-names.backup.url)" = "$BK_URL" ]
+mkdir -p "$WORK/private.git" && git init -q --bare "$WORK/private.git"
+bash "$WORK/toolpub/install.sh" "$WORK/private.git" >"$WORK/install.log" 2>&1 || { cat "$WORK/install.log" >&2; fail "URL を指定して入れられない"; }
+git config -f "$WORK/expect.cfg" x.url "$WORK/private.git"   # Windows でも git が保存する形で比べる
+check "install.sh <URL> でそのリポジトリをバックアップ先にする" [ "$(git config --global satchel.remote-names.backup.url)" = "$(git config -f "$WORK/expect.cfg" x.url)" ]
+check "公開リポジトリを URL に指定しても止める" bash -c '! bash "$1/toolpub/install.sh" "$1/public.git" >/dev/null 2>&1' _ "$WORK"
+check "--allow-public を付ければ公開リポジトリでも入れられる" bash -c 'bash "$1/toolpub/install.sh" --allow-public >/dev/null 2>&1' _ "$WORK"
+check "git satchel remote add も公開リポジトリを断る" bash -c '! git satchel remote add pub "$1/public.git" 2>/dev/null' _ "$WORK"
+check "git satchel remote set-url も公開リポジトリを断る" bash -c '! git satchel remote set-url backup "$1/public.git" 2>/dev/null' _ "$WORK"
+bash "$WORK/toolsrc/install.sh" >/dev/null 2>&1
+check "取り出し元から入れ直すと元のバックアップ先に戻る" [ "$(git config --global satchel.remote-names.backup.url)" = "$BK_URL" ]
 git config --global --unset satchel.host   # 以降のテストは HOSTNAME で PC を分ける
 git clone -q "$WORK/deep.git" "$WORK/seed-deep" 2>/dev/null
 (cd "$WORK/seed-deep" && echo d >d.txt && git add . && git commit -qm deep && git push -q origin main)

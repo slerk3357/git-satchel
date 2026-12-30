@@ -3,6 +3,7 @@
 #   バックアップ先は全体の設定 (git config --global) の satchel.remote-names.<名前>.url に置き、
 #   既定のバックアップ先の名前は satchel.defaultRemote (無ければ backup)
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/registry.sh"
 log()  { printf '[satchel] %s\n' "$*"; }
 warn() { printf '[satchel] 警告: %s\n' "$*" >&2; }
 die()  { printf '[satchel] エラー: %s\n' "$*" >&2; exit 1; }
@@ -10,11 +11,12 @@ die()  { printf '[satchel] エラー: %s\n' "$*" >&2; exit 1; }
 usage() {
   cat <<'USAGE'
 使い方: git satchel remote [-v | --verbose]
-        git satchel remote add <名前> <URL>
+        git satchel remote add <名前> <URL> [--allow-public]
         git satchel remote rename <古い名前> <新しい名前>
         git satchel remote remove <名前>
         git satchel remote get-url <名前>
-        git satchel remote set-url <名前> <URL>
+        git satchel remote set-url <名前> <URL> [--allow-public]
+  誰でも読めるリポジトリは、--allow-public を付けない限りバックアップ先にしない
         git satchel remote set-default <名前>
 USAGE
 }
@@ -24,6 +26,11 @@ names() { g --get-regexp '^satchel\.remote-names\..*\.url$' 2>/dev/null | sed -e
 url_of() { g --get "satchel.remote-names.$1.url" 2>/dev/null; }
 exists() { url_of "$1" >/dev/null; }
 default_name() { g --get satchel.defaultRemote 2>/dev/null || echo backup; }
+take_allow_public() { allow_public=0; rest=(); local a; for a in "$@"; do if [ "$a" = --allow-public ]; then allow_public=1; else rest+=("$a"); fi; done; }
+check_public() {
+  [ "$allow_public" = 0 ] || return 0
+  if sc_url_public "$1"; then sc_public_message "$1" >&2; exit 1; fi
+}
 check_name() {
   case "$1" in
     '' | *[!A-Za-z0-9._-]* | -*) die "名前に使えるのは英数字と . _ - だけです: '$1'" ;;
@@ -45,14 +52,18 @@ case "$cmd" in
     done
     ;;
   add)
+    take_allow_public "$@"; set -- ${rest[@]+"${rest[@]}"}
     [ $# -eq 2 ] || { usage >&2; exit 1; }
+    check_public "$2"
     check_name "$1"
     exists "$1" && die "バックアップ先 $1 はすでにあります ($(url_of "$1"))。変えるなら git satchel remote set-url $1 <URL>"
     g "satchel.remote-names.$1.url" "$2"
     log "バックアップ先 $1 を追加しました: $2"
     ;;
   set-url)
+    take_allow_public "$@"; set -- ${rest[@]+"${rest[@]}"}
     [ $# -eq 2 ] || { usage >&2; exit 1; }
+    check_public "$2"
     exists "$1" || die "バックアップ先 $1 がありません"
     g "satchel.remote-names.$1.url" "$2"
     log "バックアップ先 $1 の URL を変えました: $2"

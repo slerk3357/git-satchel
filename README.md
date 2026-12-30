@@ -53,18 +53,28 @@ hosts/<PC名>/clones/<clone名>/
 
 ## 入れ方 (PC ごとに 1 回)
 
-このツールを置いた自分用のリポジトリを一時的に取り出して `install.sh` を実行します。取り出したものは、入れたら消して構いません。
+バックアップ先は、自分だけが読める (非公開の) リポジトリにします。stash や未プッシュのコミットがそこに入るためです。入れ方は 2 通りあります。どちらも、取り出したものは入れたら消して構いません。
+
+**テンプレートから自分用のリポジトリを作る (おすすめ):** GitHub の git-satchel のページで「Use this template」から、自分用の非公開リポジトリを作ります。そこから取り出して `install.sh` を実行すると、そのリポジトリがそのままバックアップ先になります。
 
 ```bash
-git clone --depth 1 <このリポジトリの URL> ~/.git-satchel-tmp && bash ~/.git-satchel-tmp/install.sh && rm -rf ~/.git-satchel-tmp
+git clone --depth 1 <自分用の非公開リポジトリの URL> ~/.git-satchel-tmp && bash ~/.git-satchel-tmp/install.sh && rm -rf ~/.git-satchel-tmp
 ```
+
+**バックアップ先を指定する:** git-satchel から取り出し、`install.sh` にバックアップ先の URL を渡します。
+
+```bash
+git clone --depth 1 https://github.com/slerk3357/git-satchel.git ~/.git-satchel-tmp && bash ~/.git-satchel-tmp/install.sh <自分用の非公開リポジトリの URL> && rm -rf ~/.git-satchel-tmp
+```
+
+誰でも読めるリポジトリ (git-satchel そのものなど) は、バックアップ先にしません。`install.sh` は、そのリポジトリを認証なしで読めるかを試し、読めれば何も変えずに止まります。公開してよい場合だけ `--allow-public` を付けてください。`git satchel remote add` と `set-url` も同じです。
 
 `install.sh` がすること:
 
 - `~/.git-scripts/satchel/` にスクリプトをコピーする
 - `git satchel` を登録する
 - 短縮形 `git backup` と `git sync` を登録する。ただし同じ名前の別名をすでに使っているときや、git-extras の `git sync` のような同じ名前のコマンドがあるときは登録しない
-- **取り出し元のリポジトリの origin を、バックアップ先 `backup` として登録する**。`backup` は既定のバックアップ先なので、このツールを置いたリポジトリがそのままバックアップ先になります
+- **バックアップ先 `backup` を登録する**。引数の URL を、省略したときは取り出し元のリポジトリの origin を使います。`backup` は既定のバックアップ先です
 - **この PC の名前を `satchel.host` に固定する**。そのときの `HOSTNAME` (無ければ `hostname`) を書き込みます。ネットワークなどで hostname が変わっても同じ PC として扱われます。すでに設定してあれば、その名前を使います。どちらの場合も、バックアップ先の登録簿を読み、別の端末がその名前を使っていれば `<名前>-2` のように空いている名前に変えます。install はバックアップ先を読むだけで、何も push しません (PC 名の登録は最初の `git satchel init` か `backup` で行います)
 - マージドライバ `satchel-take-theirs` を登録する
 - 入力補完を使えるように、`~/.bashrc` に読み込みの行を 1 行足す (すでにあれば足さない。「入力補完」を参照)
@@ -265,7 +275,7 @@ PC 名は `satchel.host` の設定を使います。install.sh で入れてい�
 bash test/run-tests.sh
 ```
 
-一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、207 項目を確かめます (実際のリポジトリやネットワークには触れません)。
+一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、216 項目を確かめます (実際のリポジトリやネットワークには触れません)。
 
 ## まだ試せていないこと
 

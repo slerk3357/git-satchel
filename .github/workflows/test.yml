@@ -15,3 +15,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: git --version && bash --version | head -n 1
       - run: bash test/run-tests.sh
+      # 誰でも読めるリポジトリの判定を、本物の GitHub で試す (取り出したリポジトリの認証情報が効かない場所で)
+      - name: public repository check
+        run: |
+          cd "$RUNNER_TEMP"
+          . "$GITHUB_WORKSPACE/git-scripts/satchel/registry.sh"
+          sc_url_public https://github.com/git/git.git
+          sc_url_public git@github.com:git/git.git
+          ! sc_url_public https://github.com/git/no-such-repository-for-satchel-test
+          echo ok

@@ -71,6 +71,7 @@ case "$sub" in
       *) [ "$(positional_count)" -ge 1 ] || { IFS=$'\n'; out $(pc_clones); } ;; esac ;;
   remote)
     if [ "${#words[@]}" -eq 0 ]; then out -v --verbose add rename remove rm get-url set-url set-default help; exit 0; fi
+    case "$cur" in -*) case "${words[0]}" in add | set-url) out --allow-public ;; esac; exit 0 ;; esac
     case "${words[0]}" in
       rename | remove | rm | get-url | set-url | set-default) [ "${#words[@]}" -ge 2 ] || out $(remote_names) ;;
     esac ;;

@@ -154,3 +154,27 @@ reg_release() {
   done
   return 2
 }
+
+# sc_url_public <URL>: 誰でも (認証なしで) 読めるリポジトリなら 0。読めない・つながらない・確かめられない URL は 1
+#   https / ssh の URL を、認証情報を一切使わずに https で ls-remote してみる。手元のパスなどは調べない
+#   (テスト用: SATCHEL_PUBLIC_PROBE にコマンドがあれば、それに URL を渡して決める)
+sc_url_public() {
+  local url=$1 u host path
+  if [ -n "${SATCHEL_PUBLIC_PROBE:-}" ]; then "$SATCHEL_PUBLIC_PROBE" "$url"; return; fi
+  case "$url" in
+    https://* | http://*) u=$url ;;
+    ssh://*) u=${url#ssh://}; u=${u#*@}; host=${u%%/*}; host=${host%%:*}; path=${u#*/}; u=https://$host/$path ;;
+    *@*:*) u=${url#*@}; host=${u%%:*}; path=${u#*:}; u=https://$host/$path ;;
+    *) return 1 ;;
+  esac
+  # URL に書かれたユーザー名・トークンは使わない
+  case "$u" in https://*@* | http://*@*) u="${u%%://*}://${u#*@}" ;; esac
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true SSH_ASKPASS=true GCM_INTERACTIVE=never \
+    git -c credential.helper= -c core.askPass=true -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 \
+    ls-remote --heads "$u" >/dev/null 2>&1
+}
+sc_public_message() { # <URL>
+  printf '%s は誰でも読めるリポジトリなので、バックアップ先にしません。\n' "$1"
+  printf '  バックアップ先には stash や未プッシュのコミットが入ります。自分だけが読める (非公開の) リポジトリを指定してください。\n'
+  printf '  公開してよい場合だけ --allow-public を付けてください\n'
+}
