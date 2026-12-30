@@ -480,13 +480,18 @@ check "host release に今の名前は出さない" bash -c '! git satchel __com
 gc=""
 for f in /usr/share/bash-completion/completions/git /mingw64/share/git/completion/git-completion.bash \
   /usr/share/git/completion/git-completion.bash /opt/homebrew/etc/bash_completion.d/git-completion.bash \
-  /usr/local/etc/bash_completion.d/git-completion.bash; do [ -f "$f" ] && { gc=$f; break; }; done
+  /usr/local/etc/bash_completion.d/git-completion.bash \
+  "$(git --exec-path)/../../share/git/completion/git-completion.bash" \
+  "$(git --exec-path)/../../share/git-core/contrib/completion/git-completion.bash"; do [ -f "$f" ] && { gc=$f; break; }; done
+[ -n "$gc" ] || echo "  (探した場所: git --exec-path = $(git --exec-path))"
 if [ -n "$gc" ]; then
-  check "git の補完から git satchel の候補が出る" bash -c '
+  bash -c '
     . "$1"; . "$2"
     COMP_WORDS=(git satchel config base-exclude ""); COMP_CWORD=4; COMP_LINE="git satchel config base-exclude "; COMP_POINT=${#COMP_LINE}
-    __git_wrap__git_main 2>/dev/null
-    printf "%s\n" "${COMPREPLY[@]}" | grep -qx "remotes "' _ "$gc" "$HOME/.git-scripts/satchel/completion.bash"
+    __git_wrap__git_main
+    printf "%s\n" "${COMPREPLY[@]}"' _ "$gc" "$HOME/.git-scripts/satchel/completion.bash" >"$WORK/comp.out" 2>"$WORK/comp.err" || true
+  if grep -qx "remotes " "$WORK/comp.out"; then ok "git の補完から git satchel の候補が出る ($gc)"
+  else echo "補完スクリプト: $gc / bash $BASH_VERSION"; cat "$WORK/comp.out" "$WORK/comp.err" >&2; fail "git の補完から git satchel の候補が出る"; fi
 else
   echo "  (git の補完スクリプトが見つからないので、bash の補完への組み込みは試していません)"
 fi
