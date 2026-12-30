@@ -21,13 +21,17 @@ warn() { printf '[satchel] 警告: %s\n' "$*" >&2; }
 die()  { printf '[satchel] エラー: %s\n' "$*" >&2; exit 1; }
 
 in_repo() { git rev-parse --git-dir >/dev/null 2>&1; }
-local_host() { in_repo && git config --local --get satchel.host 2>/dev/null || true; }
-global_host() { git config --global --get satchel.host 2>/dev/null || true; }
-current() { local h; h=$(local_host); [ -n "$h" ] || h=$(global_host); [ -n "$h" ] || h=$(sc_default_host); printf '%s\n' "$h"; }
+# satchel の操作と同じく git config --get で読む (リポジトリ・全体・git -c のどれでも)
+host_scope() { git config --show-scope --get satchel.host 2>/dev/null | tail -n 1 | cut -f1 || true; }
+current() { git config --get satchel.host 2>/dev/null || sc_default_host; }
 origin() {
-  if [ -n "$(local_host)" ]; then echo "このリポジトリの設定 ($(git rev-parse --show-toplevel))"
-  elif [ -n "$(global_host)" ]; then echo "全体の設定"
-  else echo "設定が無いので HOSTNAME / hostname"; fi
+  case "$(host_scope)" in
+    local | worktree) echo "このリポジトリの設定 ($(git rev-parse --show-toplevel))" ;;
+    global) echo "全体の設定" ;;
+    system) echo "システムの設定" ;;
+    command) echo "git -c で指定" ;;
+    *) echo "設定が無いので HOSTNAME / hostname" ;;
+  esac
 }
 check_name() { case "$1" in '' | *[!A-Za-z0-9._-]* | -*) die "PC 名に使えるのは英数字と . _ - だけです: '$1'" ;; esac; }
 
@@ -59,7 +63,7 @@ case "$cmd" in
     [ "${#args[@]}" -eq 1 ] || die "使い方: git satchel host rename <新しい名前> [--local | --global]"
     new=${args[0]} old=$(current)
     check_name "$new"
-    if [ -z "$scope" ]; then if [ -n "$(local_host)" ]; then scope=local; else scope=global; fi; fi
+    if [ -z "$scope" ]; then case "$(host_scope)" in local | worktree) scope=local ;; *) scope=global ;; esac; fi
     [ "$scope" = global ] || in_repo || die "--local はリポジトリの中で実行してください"
     [ "$new" != "$old" ] || { log "PC 名はすでに $new です"; exit 0; }
     me=$(sc_device_id)

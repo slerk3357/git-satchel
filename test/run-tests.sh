@@ -402,52 +402,77 @@ check "git config で直接変えても次の backup で移る" [ "$(mstree 'hos
 check "直前の名前の下からも無くなる (空のフォルダも消す)" [ "$(mstree 'hosts/machineR/')" -eq 0 ]
 git config --global --unset satchel.host
 
-echo "== 16. git satchel config: 今いる場所を見分けて設定を重ねて表示する"
+echo "== 16. git satchel config: git config と同じ使い方で、今いる場所から見た設定を出す"
 git config --global satchel.host machineS
 cd "$WORK/A/lib/deep"
-git satchel config >"$WORK/out" 2>&1 || { cat "$WORK/out" >&2; fail "git satchel config が動かない"; }
-check "今いる場所が入れ子の submodule だと分かる" grep -q 'submodule deep (main の worktree)  ← 今いる場所' "$WORK/out"
-check "satchel の対象は外側のリポジトリ" grep -q 'リポジトリ (main の worktree)  ← satchel の対象' "$WORK/out"
-check "保存先のパスに入れ子の submodule まで出る" grep -q 'backup:satchel-main:hosts/machineS/clones/A/worktrees/@main/submodules/lib/worktrees/@main/submodules/deep/' "$WORK/out"
-check "キー 1 つで効いている値を出す" [ "$(git satchel config host)" = machineS ]
-check "branch は対象のリポジトリの設定から読む" [ "$(git satchel config branch)" = satchel-main ]
+check "get で使われる値を出す" [ "$(git satchel config get host)" = machineS ]
+check "名前だけの古い形でも読める" [ "$(git satchel config host)" = machineS ]
+check "satchel. を付けた名前・大文字小文字違いも読める" [ "$(git satchel config --get SATCHEL.Host)" = machineS ]
+check "branch は satchel の対象 (いちばん外側) のリポジトリから読む" [ "$(git satchel config get branch)" = satchel-main ]
 git config --local satchel.branch ignored-inner
-git satchel config >"$WORK/out" 2>&1
-check "内側の設定も表示し、使われないことを示す" grep -q 'ignored-inner .*対象より内側なので使われません' "$WORK/out"
-check "使われる値に印が付く" grep -q 'satchel-main .*\*' "$WORK/out"
+git satchel config get --all --show-scope branch >"$WORK/out" 2>&1
+check "get --all --show-scope で内側の submodule の設定もスコープ付きで出る" grep -qx 'submodule	ignored-inner' "$WORK/out"
+check "get --all の最後の行が使われる値 (local)" [ "$(tail -n 1 "$WORK/out")" = "local	satchel-main" ]
+check "get --all に既定の値も出る" grep -q '^default	satchel-' "$WORK/out"
+check "--get-all も同じ" [ "$(git satchel config --get-all --show-scope branch)" = "$(cat "$WORK/out")" ]
+git satchel config get --all --show-scope --show-origin host >"$WORK/out" 2>&1
+check "--show-origin で設定ファイルが出る" bash -c 'grep -q "^global	file:.*\.gitconfig	machineS$" "$1"' _ "$WORK/out"
+check "既定の値の出どころも出る" grep -q '^default	default:HOSTNAME	' "$WORK/out"
+check "--global で全体の設定だけを読む" [ "$(git satchel config get --global host)" = machineS ]
+check "--local に無ければ何も出さず失敗する (git config と同じ)" bash -c '! git satchel config get --local host'
+check "list に satchel の設定が名前=値で並ぶ" bash -c 'git satchel config list | grep -qx "satchel.host=machineS"'
+check "list --show-scope に内側の設定もスコープ付きで出る" bash -c 'git satchel config list --show-scope | grep -qx "submodule	satchel.branch=ignored-inner"'
+check "-l も list と同じ" [ "$(git satchel config -l)" = "$(git satchel config list)" ]
+check "list --global は全体の設定だけ" bash -c '! git satchel config list --global | grep -q ignored-inner'
 git config --local --unset satchel.branch
+check "location で今いる場所が入れ子の submodule と分かる" bash -c 'git satchel config get location | head -n 1 | grep -q "submodule deep (main の worktree)	(今いる場所)"'
+check "location に satchel の対象が出る" bash -c 'git satchel config get location | tail -n 1 | grep -q "リポジトリ (main の worktree)	(satchel の対象)"'
+check "backupPath に入れ子の submodule まで出る" [ "$(git satchel config get backupPath)" = "backup:satchel-main:hosts/machineS/clones/A/worktrees/@main/submodules/lib/worktrees/@main/submodules/deep/worktrees/@main/" ]
 cd "$WORK/A wt2/lib"
-check "追加の worktree の中の submodule も見分ける" bash -c 'git satchel config location | grep -q "リポジトリ (追加の worktree A-wt2)"'
-check "その保存先は worktree ごとのパスになる" bash -c 'git satchel config backup-path | grep -q "clones/A/worktrees/A-wt2/submodules/lib/"'
-check "clone 名は保存済みの記録から読む" [ "$(git satchel config clone-name)" = A ]
-check "clone-id を読める" [ "$(git satchel config clone-id)" = "$(cat "$WORK/A/.git/satchel/clone-id")" ]
+check "追加の worktree の中の submodule も見分ける" bash -c 'git satchel config get location | grep -q "リポジトリ (追加の worktree A-wt2)"'
+check "その保存先は worktree ごとのパスになる" bash -c 'git satchel config get backupPath | grep -q "clones/A/worktrees/A-wt2/submodules/lib/"'
+check "clone 名は保存済みの記録から読む" [ "$(git satchel config get cloneName)" = A ]
+check "clone-id を読める" [ "$(git satchel config get cloneId)" = "$(cat "$WORK/A/.git/satchel/clone-id")" ]
 cd "$WORK/A"
-check "読むだけの値は変えられない" bash -c '! git satchel config clone-id x 2>/dev/null'
-check "知らないキーはエラー" bash -c '! git satchel config nope 2>/dev/null'
-check "base-exclude は決まった値しか受けない" bash -c '! git satchel config base-exclude foo 2>/dev/null'
-git satchel config base-exclude all >/dev/null
-check "base-exclude を変えるとリポジトリの設定に入る" [ "$(git config --local satchel.baseExclude)" = all ]
-git satchel config --unset base-exclude >/dev/null
-check "--unset で既定に戻る" [ "$(git satchel config base-exclude)" = remotes ]
-check "無いバックアップ先は remote にできない" bash -c '! git satchel config remote nothing 2>/dev/null'
-git satchel config branch satchel-moved >/dev/null
+check "satchel が求める値は変えられない" bash -c '! git satchel config set cloneId x 2>/dev/null'
+check "知らない名前はエラー" bash -c '! git satchel config get nope 2>/dev/null'
+check "引数なしは使い方を出して失敗する (git config と同じ)" bash -c '! git satchel config 2>/dev/null'
+check "baseExclude は決まった値しか受けない" bash -c '! git satchel config set baseExclude foo 2>/dev/null'
+git satchel config set baseExclude all >/dev/null
+check "set は指定が無ければリポジトリの設定に書く (git config と同じ)" [ "$(git config --local satchel.baseExclude)" = all ]
+git satchel config baseExclude remotes >/dev/null
+check "名前と値の古い形でも書ける" [ "$(git config --local satchel.baseExclude)" = remotes ]
+git satchel config set --global baseExclude all >/dev/null
+check "set --global は全体の設定に書く" [ "$(git config --global satchel.baseExclude)" = all ]
+check "リポジトリの設定が全体の設定より優先される" [ "$(git satchel config get baseExclude)" = remotes ]
+git satchel config unset baseExclude >/dev/null
+git satchel config --unset --global baseExclude >/dev/null
+check "unset で既定に戻る" [ "$(git satchel config get baseExclude)" = remotes ]
+check "既定の値は get --all --show-scope で default と出る" [ "$(git satchel config get --all --show-scope baseExclude)" = "default	remotes" ]
+check "無いバックアップ先は remote にできない" bash -c '! git satchel config set remote nothing 2>/dev/null'
+check "バックアップ先の URL は remote-names.<名前>.url で読める" [ "$(git satchel config get remote-names.backup.url)" = "$BK_URL" ]
+check "バックアップ先の URL は config では変えない" bash -c '! git satchel config set remote-names.backup.url x 2>/dev/null'
+check "branch は --global に書けない" bash -c '! git satchel config set --global branch x 2>/dev/null'
+git satchel config set branch satchel-moved >/dev/null
 check "branch を変えると手元の satchel ブランチの名前も変わる" git rev-parse -q --verify refs/heads/satchel-moved
 check "branch の設定も変わる" [ "$(git config --local satchel.branch)" = satchel-moved ]
 git satchel backup >/dev/null 2>&1
 check "変えたあとの backup は新しい名前で push する" git -C "$WORK/backup.git" rev-parse -q --verify refs/heads/satchel-moved
-git satchel config branch satchel-main >/dev/null
+git satchel config set branch satchel-main >/dev/null
 git satchel backup >/dev/null 2>&1
-git satchel config host machineT >/dev/null
-check "config host は host rename と同じく全体の PC 名を変える" [ "$(git config --global satchel.host)" = machineT ]
-git satchel config --local host machineL >/dev/null
-check "--local でこのリポジトリだけの PC 名にできる" [ "$(git config --local satchel.host)" = machineL ]
-check "git satchel host もリポジトリの設定を見る" [ "$(git satchel host)" = machineL ]
+git satchel config set --global host machineT >/dev/null
+check "set --global host は host rename と同じく全体の PC 名を変える" [ "$(git config --global satchel.host)" = machineT ]
+git satchel config set host machineL >/dev/null
+check "set host は指定が無ければこのリポジトリだけの PC 名にする" [ "$(git config --local satchel.host)" = machineL ]
+check "git satchel host もリポジトリの設定を見る" [ "$(git satchel host 2>/dev/null)" = machineL ]
 git satchel host rename machineL2 >/dev/null
 check "リネームは今の名前が書いてある所 (リポジトリ) を変える" bash -c '[ "$(git config --local satchel.host)" = machineL2 ] && [ "$(git config --global satchel.host)" = machineT ]'
-git satchel config --unset host >/dev/null
-check "--unset host でリポジトリの PC 名を外す" [ "$(git satchel host)" = machineT ]
+check "git -c で渡した値も git config と同じく使われる" [ "$(git -c satchel.host=cmdline satchel config get --show-scope host)" = "command	cmdline" ]
+git satchel config unset host >/dev/null
+check "unset host でリポジトリの PC 名を外す" [ "$(git satchel host 2>/dev/null)" = machineT ]
 cd "$WORK"
-check "リポジトリの外では全体の設定だけを出す" bash -c 'git satchel config | grep -q "git リポジトリの外"'
+check "リポジトリの外では全体の設定を読む" [ "$(git satchel config get host)" = machineT ]
+check "リポジトリの外では --local に書けない" bash -c '! git satchel config set baseExclude all 2>/dev/null'
 
 echo "== 17. 登録簿の一覧と、古い PC 名の解放"
 cd "$WORK/A"
@@ -472,8 +497,12 @@ check "backup のバックアップ先の名前を補完する" bash -c 'git sat
 check "-r のあとはバックアップ先の名前" bash -c 'git satchel __complete restore -r b | grep -qx backup'
 check "backup のオプションを補完する" bash -c 'git satchel __complete backup --no- | grep -qx -- --no-push'
 check "restore は PC名/clone を補完する" bash -c 'git satchel __complete restore machineT/ | grep -qx machineT/A'
-check "config のキーを補完する" bash -c 'git satchel __complete config ba | grep -qx base-exclude && git satchel __complete config ba | grep -qx backup-path'
-check "config の値を補完する" bash -c '[ "$(git satchel __complete config base-exclude "" | tr "\n" " ")" = "remotes all " ]'
+check "config の list / get / set / unset を補完する" bash -c '[ "$(git satchel __complete config "" | head -n 4 | tr "\n" " ")" = "list get set unset " ]'
+check "config get の名前を補完する" bash -c 'git satchel __complete config get ba | grep -qx baseExclude && git satchel __complete config get ba | grep -qx backupPath'
+check "config set には変えられる名前だけ出す" bash -c '! git satchel __complete config set ba | grep -qx backupPath'
+check "config get のオプションを補完する" bash -c 'git satchel __complete config get --show- | grep -qx -- --show-scope'
+check "config set の値を補完する" bash -c '[ "$(git satchel __complete config set baseExclude "" | tr "\n" " ")" = "remotes all " ]'
+check "古い形の config <名前> <値> でも値を補完する" bash -c 'git satchel __complete config defaultRemote "" | grep -qx backup'
 check "remote のサブコマンドを補完する" bash -c 'git satchel __complete remote set- | grep -qx set-default'
 check "host release はこの端末の古い名前を補完する" bash -c 'git satchel __complete host release "" | grep -qx machineS'
 check "host release に今の名前は出さない" bash -c '! git satchel __complete host release "" | grep -qx machineT'
@@ -487,12 +516,12 @@ for f in /usr/share/bash-completion/completions/git /mingw64/share/git/completio
 if [ -n "$gc" ]; then
   bash -c '
     . "$1"; . "$2"
-    COMP_WORDS=(git satchel config base-exclude ""); COMP_CWORD=4; COMP_LINE="git satchel config base-exclude "; COMP_POINT=${#COMP_LINE}
+    COMP_WORDS=(git satchel config set baseExclude ""); COMP_CWORD=5; COMP_LINE="git satchel config set baseExclude "; COMP_POINT=${#COMP_LINE}
     __git_wrap__git_main
     printf "%s\n" "${COMPREPLY[@]}"' _ "$gc" "$HOME/.git-scripts/satchel/completion.bash" >"$WORK/comp.out" 2>"$WORK/comp.err" || true
   if grep -qx "remotes " "$WORK/comp.out"; then ok "git の補完から git satchel の候補が出る ($gc)"
   else echo "補完スクリプト: $gc / bash $BASH_VERSION"; cat "$WORK/comp.out" "$WORK/comp.err" >&2
-    bash -c '. "$1"; . "$2"; COMP_WORDS=(git satchel config base-exclude ""); COMP_CWORD=4; COMP_LINE="git satchel config base-exclude "; COMP_POINT=${#COMP_LINE}
+    bash -c '. "$1"; . "$2"; COMP_WORDS=(git satchel config set baseExclude ""); COMP_CWORD=5; COMP_LINE="git satchel config set baseExclude "; COMP_POINT=${#COMP_LINE}
       set -x; __git_wrap__git_main' _ "$gc" "$HOME/.git-scripts/satchel/completion.bash" 2>&1 | tail -60 >&2; fail "git の補完から git satchel の候補が出る"; fi
 else
   echo "  (git の補完スクリプトが見つからないので、bash の補完への組み込みは試していません)"

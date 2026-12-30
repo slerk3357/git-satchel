@@ -20,7 +20,9 @@ usage() {
   host [rename | list | release]
                               この PC の名前を表示する・変える (記録は次の backup で新しい名前へ移す)。
                               list で登録簿の一覧、release でこの端末の古い名前を手放す
-  config [<キー> [<値>]]      今いる場所と効いている設定を表示する・変える (--keys でキーの一覧)
+  config list | get | set | unset [--local | --global] [--show-scope] [--show-origin] ...
+                              satchel の設定を git config と同じ使い方で読む・変える
+                              get --all で、今いる場所から見た設定の重なりをすべて出す
   help                        この説明を表示する
 
 worktree や submodule の中で実行しても、親のリポジトリ (いちばん外側) を対象にします。

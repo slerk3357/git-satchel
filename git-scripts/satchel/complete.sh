@@ -82,18 +82,44 @@ case "$sub" in
       release) case "$cur" in -*) out -r --backup-remote ;; *) [ "$(positional_count)" -ge 2 ] || out $(own_old_names) ;; esac ;;
     esac ;;
   config)
-    case "$cur" in -*) out --local --global --unset --keys --list --help; exit 0 ;; esac
-    key=""; for w in ${words[@]+"${words[@]}"}; do case "$w" in -*) ;; *) key=$w; break ;; esac; done
-    if [ -z "$key" ]; then
-      if has_word --unset; then out host remote default-remote branch base-exclude
-      else out $(bash "$dir/config.sh" --keys); fi
+    mode="" key="" npos=0
+    for w in ${words[@]+"${words[@]}"}; do
+      case "$w" in
+        --get | --get-all) mode=get ;; --unset | --unset-all) mode=unset ;; -l | --list) mode=list ;;
+        -*) ;;
+        *) if [ -z "$mode" ] && [ "$npos" = 0 ] && [ -z "$key" ]; then
+             case "$w" in list | get | set | unset) mode=$w; continue ;; esac
+           fi
+           npos=$((npos + 1)); [ -n "$key" ] || key=$w ;;
+      esac
+    done
+    case "$cur" in
+      -*)
+        case "$mode" in
+          list) out --local --global --show-scope --show-origin --name-only ;;
+          get) out --local --global --all --show-scope --show-origin ;;
+          set | unset) out --local --global ;;
+          *) out --get --get-all --unset --unset-all --list --local --global --show-scope --show-origin --help ;;
+        esac
+        exit 0 ;;
+    esac
+    rw="host remote defaultRemote branch baseExclude"
+    ro="location backupPath remoteUrl deviceId cloneId cloneName"
+    if [ "$npos" = 0 ]; then
+      case "$mode" in
+        list) ;;
+        set | unset) out $rw ;;
+        get) out $rw $ro $(remote_names | sed 's/.*/remote-names.&.url/') ;;
+        *) [ "${#words[@]}" -gt 0 ] || out list get set unset
+           out $rw $ro ;;
+      esac
       exit 0
     fi
-    has_word --unset && exit 0
-    [ "$(positional_count)" -lt 2 ] || exit 0
-    case "$key" in
-      remote | default-remote) out $(remote_names) ;;
-      base-exclude) out remotes all ;;
-    esac ;;
+    if [ "$npos" = 1 ] && { [ "$mode" = set ] || [ -z "$mode" ]; }; then
+      case "$(printf '%s' "${key#satchel.}" | tr 'A-Z' 'a-z' | tr -d '-')" in
+        remote | defaultremote) out $(remote_names) ;;
+        baseexclude) out remotes all ;;
+      esac
+    fi ;;
 esac
 exit 0

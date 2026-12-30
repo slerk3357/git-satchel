@@ -104,7 +104,7 @@ git config satchel.branch satchel-<名前>
 | `git satchel prune [<名前>] [-n]` | | この PC から無くなった clone の記録を片付ける。backup でも自動で片付けるので、先に一覧だけ見たいとき (`-n`) に使う |
 | `git satchel remote` | | バックアップ先の一覧と管理 (下を参照) |
 | `git satchel host [rename \| list \| release]` | | この PC の名前を表示する・変える。登録簿の一覧と、古い名前の手放し (「PC 名」を参照) |
-| `git satchel config [<キー> [<値>]]` | | 今いる場所と、効いている設定を表示する・変える (「設定」を参照) |
+| `git satchel config list \| get \| set \| unset` | | satchel の設定を `git config` と同じ使い方で読む・変える。`get --all --show-scope` で今いる場所から見た重なりを出す (「設定」を参照) |
 | `git satchel help` | | 使い方を表示 |
 
 - **push の前の取り込み:** バックアップ先に push する操作 (`backup`・`prune`・PC 名の登録) は、いつも先にバックアップ先の最新を取り込んで反映してから push します。取り込んだあとに別の端末が先に push していて断られたときは、自動でもう一度取り込んでから push し直します。
@@ -158,49 +158,59 @@ git satchel restore -r <名前> <PC名>    # 別のバックアップ先から�
 
 ### `git satchel config` で確かめる・変える
 
-`git satchel config` は、今いるディレクトリがリポジトリ・worktree・submodule のどこに当たるかを見分けて、設定を重ねて表示します。
+`git satchel config` は `git config` と同じ使い方で、satchel の設定 (`satchel.*`) を読み書きします。
+
+```
+git satchel config list [--local | --global] [--show-scope] [--show-origin] [--name-only]
+git satchel config get [--local | --global] [--all] [--show-scope] [--show-origin] <名前>
+git satchel config set [--local | --global] <名前> <値>
+git satchel config unset [--local | --global] <名前>
+```
+
+- **古い形:** `git config` の古い形も使えます。`<名前>` で読み、`<名前> <値>` で書きます。`--get`・`--get-all`・`--unset`・`--unset-all`・`-l` (`--list`) も同じ意味です。
+- **名前:** `host`・`remote`・`defaultRemote`・`branch`・`baseExclude` です。`satchel.host` のように `satchel.` を付けてもよく、大文字・小文字は区別しません。`remote-names.<バックアップ先>.url` は読むだけで、変えるときは `git satchel remote` を使います。
+- **書く場所:** `set`・`unset` は `git config` と同じく、指定が無ければ `--local` に書きます。`--local` は satchel の対象のリポジトリ、`--global` は `~/.gitconfig` です。`branch` はリポジトリごとに分ける名前なので、`--global` には書けません。
+
+#### 今いる場所から見た設定の重なり
+
+satchel の操作は、submodule の中にいても、satchel の対象のリポジトリ (いちばん外側) で `git config --get` した値を使います。`get --all` は、その値を決める候補を、優先度の低いものから順にすべて出します。最後の行が使われる値です (`git config` と同じ)。
 
 ```
 $ cd ~/work/app/lib/deep
-$ git satchel config
-今いる場所 (内側から外側へ):
-  /home/me/work/app/lib/deep  submodule deep (main の worktree)  ← 今いる場所
-  /home/me/work/app/lib  submodule lib (main の worktree)
-  /home/me/work/app  リポジトリ (main の worktree)  ← satchel の対象
-
-設定 (この場所 → 外側 → 全体 → 既定 の順。* が satchel の操作で使われる値):
-  host (satchel.host)
-    desktop-home  [全体の設定] *
-  remote (satchel.remote)
-    backup  [外側 2 段目 /home/me/work/app] *
-  ...
-
-読むだけの値:
-  remote-url   git@github.com:me/local-sync.git
-  device-id    0acbc45f301b...
-  clone-id     ...
-  clone-name   app (保存済み)
-  backup-path  backup:satchel-me-app:hosts/desktop-home/clones/app/worktrees/@main/submodules/lib/worktrees/@main/submodules/deep/  (worktree @main)
+$ git satchel config get --all --show-scope --show-origin branch
+submodule	file:/home/me/work/app/.git/modules/lib/modules/deep/config	satchel-deep
+default	default:remote.origin.url	satchel-me-app
+global	file:/home/me/.gitconfig	satchel-shared
+local	file:/home/me/work/app/.git/config	satchel-me-app2
 ```
 
-- **重ね方:** この場所の設定、外側のリポジトリの設定、全体の設定 (`~/.gitconfig`)、既定の順に並べます。satchel の操作で使われるのは「satchel の対象」(いちばん外側のリポジトリ) から見た値で、`*` が付きます。対象より内側の submodule に書いた設定は使われないので、そう表示します。
-- **`backup-path`:** 今いる場所が、バックアップ先のどのブランチのどこに保存されるかです。
-- **値を 1 つ読む:** `git satchel config <キー>` で効いている値だけを出します。キーの一覧は `git satchel config --keys` です。
-- **変える:** `git satchel config [--local | --global] <キー> <値>`、外すときは `--unset <キー>` です。`--local` は satchel の対象のリポジトリ、`--global` は全体の設定です。
+`--show-scope` で出るスコープ:
 
-| キー | 変えられる所 | 変えるときにすること |
-| --- | --- | --- |
-| `host` | 全体 (既定)・リポジトリ | `git satchel host rename` と同じく、登録簿で確かめてから変える |
-| `remote` | リポジトリ | 登録してあるバックアップ先の名前か確かめる |
-| `default-remote` | 全体 | `git satchel remote set-default` と同じ |
-| `branch` | リポジトリ | ブランチ名として使えるか確かめ、手元の satchel ブランチの名前も変える。バックアップ先の古いブランチは残り、次の backup で新しい名前で push する |
-| `base-exclude` | リポジトリ (既定)・全体 | `remotes` か `all` だけ受け付ける |
+| スコープ | 意味 |
+| --- | --- |
+| `submodule` | 今いる場所から見て、satchel の対象より内側のリポジトリの設定。satchel は使わない |
+| `superproject` | satchel の対象より外側のリポジトリの設定。satchel は使わない |
+| `default` | どこにも設定が無いときの既定の値。`--show-origin` で、何から決めたかが出る |
+| `system`・`global`・`local`・`worktree`・`command` | 対象のリポジトリから見た `git config` のスコープ (`git config --show-scope` と同じ)。`command` は `git -c` で渡した値 |
 
-読むだけのキーは `location`・`backup-path`・`remote-url`・`device-id`・`clone-id`・`clone-name` です。
+`list` も同じスコープで、すべての設定を `名前=値` で並べます。`get --local` や `list --global` のようにスコープを指定すると、そこだけを読みます (既定の値は出しません)。
+
+#### satchel が求める値
+
+次の名前は `get` で読むだけの値です。
+
+| 名前 | 中身 |
+| --- | --- |
+| `location` | 今いる場所から外側へ、リポジトリ・worktree・submodule のどれに当たるか。今いる場所と satchel の対象に印が付く |
+| `backupPath` | 今いる場所が保存される所 (`<バックアップ先>:<ブランチ>:hosts/<PC名>/clones/<clone名>/...`) |
+| `remoteUrl` | 使われるバックアップ先の URL |
+| `deviceId` | この端末の ID |
+| `cloneId` | この clone の ID (最初の backup で作られる) |
+| `cloneName` | この clone の名前 (まだ保存していなければ、次の backup で付く名前) |
 
 ## 入力補完
 
-`git satchel` のサブコマンド・オプション・バックアップ先の名前・`config` のキーと値・`restore` の `PC名/clone`・`host release` で手放せる名前を、Tab で補完します。
+`git satchel` のサブコマンド・オプション・バックアップ先の名前・`config` のサブコマンド・オプション・名前・値・`restore` の `PC名/clone`・`host release` で手放せる名前を、Tab で補完します。
 
 - **対応:** bash です。Windows の Git Bash と、Debian 系の bash (bash-completion を入れたもの) で動きます。git 自身の補完が `git satchel` のところで `_git_satchel` を呼ぶ仕組みを使っています。zsh と PowerShell には対応していません。
 - **入れ方:** install.sh が `~/.bashrc` に次の 1 行を足します。新しく開いた bash から効きます。
@@ -232,7 +242,7 @@ PC 名は `satchel.host` の設定を使います。install.sh で入れてい�
   - **古い名前:** 移し終わっていないリポジトリがあるうちに別の端末に取られないよう、この端末のものとして登録簿に残します。
 - **一覧:** `git satchel host list [-r <バックアップ先>]` で、登録簿の PC 名・端末の ID の先頭・登録日時を表示します。この端末の名前には「この端末」、今使っている名前には「今の名前」と印を付けます。
 - **古い名前を手放す:** `git satchel host release <PC名> [-r <バックアップ先>]` で、この端末の古い名前を登録簿から外し、別の端末が使えるようにします。外したらすぐに push します。今使っている名前と、別の端末の名前は外せません。外した名前の下に記録が残っていても、その名前を次に使う端末の backup で片付きます (履歴には残ります)。
-- **リポジトリごとの PC 名:** `git satchel config --local host <名前>` で、そのリポジトリだけ別の PC 名にできます。`git satchel host` と `host rename` も、リポジトリに書いてあればそちらを見て書き換えます。
+- **リポジトリごとの PC 名:** `git satchel config set host <名前>` (`--local`) で、そのリポジトリだけ別の PC 名にできます。`git satchel host` と `host rename` も、リポジトリに書いてあればそちらを見て書き換えます。
 - **つながらないとき:** バックアップ先につながらず登録簿を読めないときは、警告だけ出して続けます。そのときは、消えた clone の記録の片付けはしません。
 
 ## 消えたときの戻し方
@@ -255,7 +265,7 @@ PC 名は `satchel.host` の設定を使います。install.sh で入れてい�
 bash test/run-tests.sh
 ```
 
-一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、181 項目を確かめます (実際のリポジトリやネットワークには触れません)。
+一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、207 項目を確かめます (実際のリポジトリやネットワークには触れません)。
 
 ## まだ試せていないこと
 
