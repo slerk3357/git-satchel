@@ -9,7 +9,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 src=$here/git-scripts/satchel
 dest=$HOME/.git-scripts/satchel
 mkdir -p "$dest"
-cp -f "$src"/*.sh "$dest"/
+cp -f "$src"/*.sh "$src"/completion.bash "$dest"/
 echo "インストールしました: $dest"
 
 git config --global merge.satchel-take-theirs.name "Always take theirs (satchel bundle)"
@@ -75,6 +75,16 @@ elif [ "$old" = "$host" ]; then echo "この PC の名前: $host (前回の設�
 else echo "この PC の名前: $old → $host"; fi
 echo "PC 名はまだバックアップ先に登録していません (最初の git satchel init か backup で登録します)"
 echo "この端末の ID: $(printf '%s' "$me" | cut -c1-12)… (PC 名の重なりを調べるのに使う)"
+# 入力補完 (bash): ~/.bashrc から読み込むようにする (すでに書いてあれば何もしない)
+rc_line='[ -f ~/.git-scripts/satchel/completion.bash ] && . ~/.git-scripts/satchel/completion.bash   # git satchel の入力補完'
+if grep -qF '.git-scripts/satchel/completion.bash' "$HOME/.bashrc" 2>/dev/null; then
+  echo "入力補完: ~/.bashrc に読み込みの行があります"
+else
+  printf '\n%s\n' "$rc_line" >>"$HOME/.bashrc"
+  echo "入力補完: ~/.bashrc に次の行を足しました (新しく開いた bash から効きます)"
+  echo "  $rc_line"
+fi
+
 echo
 echo "設定した内容 (~/.gitconfig):"
 git config --global --get-regexp '^(satchel\.|alias\.(satchel|backup|sync)$|merge\.satchel-take-theirs\.)' | sed 's/^/  /'

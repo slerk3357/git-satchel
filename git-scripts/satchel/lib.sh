@@ -10,6 +10,7 @@
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/registry.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/locate.sh"
 
 SC_LOG_PREFIX="[satchel]"
 log()  { printf '%s %s\n' "$SC_LOG_PREFIX" "$*"; }
@@ -28,19 +29,7 @@ git rev-parse --git-dir >/dev/null 2>&1 || die "git リポジトリの中で実�
 # 既定のブランチ名: satchel-<持ち主>-<リポジトリ名>
 # (1 つのバックアップ先に複数のリポジトリをまとめるので、origin の URL からリポジトリごとの名前を作る。
 #  https://github.com/o/r.git も git@github.com:o/r.git も satchel-o-r になる。origin が無ければフォルダ名)
-sc_default_branch() {
-  local url s repo rest owner name
-  url=$(git config --get remote.origin.url 2>/dev/null || true)
-  if [ -n "$url" ]; then
-    s=${url//\\//}; s=${s%/}; s=${s%.git}; s=${s//:/\/}
-    repo=${s##*/}; rest=${s%/*}; owner=${rest##*/}
-    if [ -n "$owner" ] && [ "$rest" != "$s" ]; then name=$owner-$repo; else name=$repo; fi
-  else
-    name=$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")
-  fi
-  name=$(printf '%s' "$name" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9._-' '-')
-  printf 'satchel-%s\n' "${name:-repo}"
-}
+sc_default_branch() { sc_default_branch_in .; }
 SC_BRANCH=$(git config --get satchel.branch || sc_default_branch)
 sc_default_remote() { git config --get satchel.defaultRemote 2>/dev/null || echo backup; }
 # SC_REMOTE_NAME (名前) と SC_REMOTE (URL) を設定から決める。
@@ -115,7 +104,7 @@ empty_tree() { git mktree </dev/null; }
 host_label() {
   local h
   h=$(git config --get satchel.host 2>/dev/null || true)
-  printf '%s' "${h:-${HOSTNAME:-$(hostname 2>/dev/null || echo unknown)}}"
+  printf '%s' "${h:-$(sc_default_host)}"
 }
 
 now() { date '+%Y-%m-%d %H:%M:%S'; }

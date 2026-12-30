@@ -115,3 +115,42 @@ reg_register() {
   done
   return 2
 }
+
+# reg_list: 登録簿の中身を「PC名<TAB>端末の ID<TAB>登録日時」で並べる
+reg_list() {
+  local tmp entry key name
+  git rev-parse -q --verify "$SC_REG_REF" >/dev/null || return 0
+  tmp=$(mktemp)
+  reg_read "$tmp"
+  while IFS= read -r -d '' entry; do
+    key=${entry%%$'\n'*}; name=${key#host.}; name=${name%.id}
+    printf '%s\t%s\t%s\n' "$name" "${entry#*$'\n'}" "$(git config -f "$tmp" --get "host.$name.registered" || true)"
+  done < <(git config -f "$tmp" --null --get-regexp '^host\..*\.id$' 2>/dev/null || true)
+  rm -f "$tmp"
+  return 0
+}
+
+# reg_release <リモート> <PC名> <自分の ID>: この端末の PC 名を登録簿から外して push する。
+# 0 = 外した, 3 = この端末のものではない (または登録されていない), 2 = つながらない・push できない
+reg_release() {
+  local remote=$1 host=$2 me=$3 try rc tmp blob tree parent commit
+  for try in 1 2 3; do
+    rc=0; reg_fetch "$remote" || rc=$?
+    [ "$rc" != 2 ] || return 2
+    [ "$(reg_owner "$host")" = "$me" ] || return 3
+    tmp=$(mktemp)
+    reg_read "$tmp"
+    git config -f "$tmp" --remove-section "host.$host"
+    blob=$(git hash-object -w "$tmp"); rm -f "$tmp"
+    parent=$(git rev-parse -q --verify "$SC_REG_REF")
+    tree=$(printf '100644 blob %s\t%s\n' "$blob" "$SC_REG_FILE" | git mktree)
+    commit=$(printf 'hosts: release %s\n' "$host" |
+      GIT_AUTHOR_NAME=satchel GIT_AUTHOR_EMAIL=satchel@localhost GIT_COMMITTER_NAME=satchel GIT_COMMITTER_EMAIL=satchel@localhost \
+      git commit-tree "$tree" -p "$parent")
+    if git push -q "$remote" "$commit:refs/heads/$SC_REG_BRANCH" 2>/dev/null; then
+      git update-ref "$SC_REG_REF" "$commit"
+      return 0
+    fi
+  done
+  return 2
+}

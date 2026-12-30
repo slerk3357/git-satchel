@@ -17,7 +17,10 @@ usage() {
                               PC 名なしで一覧、ありでその PC (の clone) の状態を取り込む
   prune [<名前>] [-n]         この PC から無くなった clone の記録を片付ける (-n で一覧だけ)
   remote [-v]                 バックアップ先の一覧。add / rename / remove / get-url / set-url / set-default で管理する
-  host [rename <新しい名前>]  この PC の名前を表示する・変える (記録は次の backup で新しい名前へ移す)
+  host [rename | list | release]
+                              この PC の名前を表示する・変える (記録は次の backup で新しい名前へ移す)。
+                              list で登録簿の一覧、release でこの端末の古い名前を手放す
+  config [<キー> [<値>]]      今いる場所と効いている設定を表示する・変える (--keys でキーの一覧)
   help                        この説明を表示する
 
 worktree や submodule の中で実行しても、親のリポジトリ (いちばん外側) を対象にします。
@@ -26,21 +29,15 @@ worktree や submodule の中で実行しても、親のリポジトリ (いち�
 USAGE
 }
 
+source "$dir/locate.sh"
+
 # submodule の中で実行されたら、親のリポジトリ (いちばん外側) に移る。
 # ただし途中に、それ自体で git satchel init 済みのリポジトリがあり、その外側が未設定なら、そこで止まる
 goto_top() {
-  local top sp found=""
-  # git がエイリアスに渡す GIT_DIR などがあると、ほかのフォルダを git -C で調べても同じリポジトリを見てしまう。
-  # エイリアスはカレントのリポジトリの最上位で動くので、外してもそのリポジトリを指すことは変わらない
-  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
-  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
-  [ -z "$(git -C "$top" config --local --get satchel.remote 2>/dev/null || true)" ] || found=$top
-  while sp=$(git -C "$top" rev-parse --show-superproject-working-tree 2>/dev/null) && [ -n "$sp" ]; do
-    top=$sp
-    [ -z "$(git -C "$top" config --local --get satchel.remote 2>/dev/null || true)" ] || found=$top
-  done
-  [ -n "$found" ] || found=$top
-  if [ "$found" != "$(git rev-parse --show-toplevel)" ]; then
+  sc_clear_git_env
+  sc_locate || return 0
+  local found=${LOC_PATH[LOC_TARGET]}
+  if [ "$LOC_TARGET" -gt 0 ]; then
     printf '[satchel] submodule の中なので、親のリポジトリ %s を対象にします\n' "$found" >&2
   fi
   cd "$found"
@@ -51,7 +48,9 @@ cmd=${1:-help}
 case "$cmd" in
   init | sync | backup | restore | prune) goto_top; exec bash "$dir/$cmd.sh" "$@" ;;
   remote) exec bash "$dir/remote.sh" "$@" ;;
-  host) exec bash "$dir/host.sh" "$@" ;;
+  host) goto_top; exec bash "$dir/host.sh" "$@" ;;
+  config) exec bash "$dir/config.sh" "$@" ;;   # 今いる場所を見るので、移らない
+  __complete) exec bash "$dir/complete.sh" "$@" ;;
   help | -h | --help) usage ;;
   *) printf '[satchel] エラー: 知らないサブコマンドです: %s\n\n' "$cmd" >&2; usage >&2; exit 1 ;;
 esac
