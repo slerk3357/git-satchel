@@ -573,7 +573,6 @@ check "origin の URL が変わってもブランチ名は変わらない" [ "$(
 cd "$WORK/B"
 git -C lib config remote.origin.url "$WORK/moved-lib.git"
 git satchel restore machineT/A >"$WORK/out" 2>&1 || true
-grep -q 'lib: origin の URL が、保存した PC では' "$WORK/out" || { echo "--- restore の出力:"; cat "$WORK/out"; git -C "$WORK/backup.git" show satchel-main:hosts/machineT/clones/A/worktrees/@main/submodules/lib/snapshot.gitconfig; } >&2
 check "submodule の origin の URL が保存した PC と違えば知らせる" grep -q 'lib: origin の URL が、保存した PC では' "$WORK/out"
 check "git submodule sync --recursive を案内する" grep -q 'git submodule sync --recursive' "$WORK/out"
 git -C lib config remote.origin.url "$WORK/lib.git"

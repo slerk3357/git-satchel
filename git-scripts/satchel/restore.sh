@@ -81,7 +81,7 @@ restore_repo() {
   saved_url=$(git config -f "$cfg" --get repo.origin || true)
   here_url=$(rg config --get remote.origin.url 2>/dev/null | sed 's#://[^/@]*@#://#' || true)
   if [ -n "$saved_url" ] && [ -n "$here_url" ] && [ "$saved_url" != "$here_url" ]; then
-    warn "$label: origin の URL が、保存した PC では $saved_url、この PC では $here_url です"
+    warn "$label: origin の URL が、保存した PC では ${saved_url}、この PC では $here_url です"
     case "$label" in
       */*) url_hint="submodule の URL が変わったなら、親のリポジトリで git submodule sync --recursive を実行し、git -C <パス> fetch してから再実行してください"
            warn "$label: $url_hint" ;;
