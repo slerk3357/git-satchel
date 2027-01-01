@@ -40,7 +40,7 @@ hosts/<PC名>/clones/<clone名>/
 - PC から消した clone の記録は、その PC で次に `git satchel backup` したときに片付けます。記録したパスに同じ clone-id の clone が無ければ、消えたと判断します。PC 名は端末ごとに 1 つなので (下の「PC 名」を参照)、ほかの端末の clone を消してしまうことはありません。片付けた記録もバックアップ先ブランチの履歴には残るので、そこから取り出せます。
 
 - bundle には、リモート追跡ブランチ (`origin/...`) にあるコミットは入れず ID だけを参照します。そのため本リポジトリの履歴がまるごと個人用リポジトリに複製されることはありません。取り出す側は先に本リポジトリを `git fetch` しておく必要があります。
-- stash は、Gemini との会話で決めた「スタッシュチェーンを毎回 1 から作り直す」方式です。チェーンは `git stash export` と同じ形式 (空ツリー、`git stash: ` で始まるメッセージ、固定のルート) です。
+- stash は、Gemini との会話で決めた「スタッシュチェーンを毎回 1 から作り直す」方式です。チェーンは Git 2.51 以降なら `git stash export` で作り、`git stash import` で stash 一覧に戻します。それより古い Git では、同じ形式のチェーンを自分で作ります。どちらで作っても同じコミット ID になるので、Git の版が違う PC どうしでも混ぜて使えます。
 - 状態が変わっていなければ同じコミット ID になるので、何度バックアップしてもコミットは増えません。
 
 ## 動作環境
@@ -48,7 +48,7 @@ hosts/<PC名>/clones/<clone名>/
 - **Windows**: Git for Windows に付属の Git Bash (bash 5)。git のエイリアスなので、PowerShell やコマンドプロンプトの `git satchel backup` からも動きます。submodule の入れ子でパスが長くなるため、`git satchel init` がそのリポジトリの `core.longpaths` を `true` にします。
 - **Linux (Debian 系)**: bash と git だけで動きます (既定の awk である mawk で確認済み)。
 - **macOS**: bash 3.2 と BSD 系のコマンドでも動くように書いています。
-- git 2.25 以降。Git 2.51 以降の `git stash export` / `import` とは形式を合わせています。
+- git 2.25 以降。Git 2.51 以降では `git stash export` / `import` を使います。Debian 13 の git は 2.47、Ubuntu 24.04 の git は 2.43 なので、そこでは同じ形式を自分で作ります。
 - GitHub Actions で Windows・Ubuntu・macOS の 3 つでテストが走ります (`.github/workflows/test.yml`)。
 
 ## 入れ方 (PC ごとに 1 回)
@@ -91,7 +91,7 @@ git satchel init -r <名前>             # バックアップ先を名前で選�
 
 使ったバックアップ先の名前は、そのリポジトリの `satchel.remote` に記録されます。あとから `git satchel init -r <名前>` で変えられます。
 
-ほかの設定は要りません。ブランチ名は origin の URL から `satchel-<持ち主>-<リポジトリ名>` を自動で作ります。たとえば `https://github.com/you/app.git` も `git@github.com:you/app.git` も `satchel-you-app` です。1 つのバックアップ先に複数のリポジトリが入り、submodule は親と一緒に保存されます。
+ほかの設定は要りません。ブランチ名は origin の URL から `satchel-<持ち主>-<リポジトリ名>` を自動で作り、`git satchel init` が `satchel.branch` に書いて固定します。あとで origin の URL が変わっても、同じブランチに保存し続けます。たとえば `https://github.com/you/app.git` も `git@github.com:you/app.git` も `satchel-you-app` です。1 つのバックアップ先に複数のリポジトリが入り、submodule は親と一緒に保存されます。
 
 このツールは本リポジトリに入れられない分を退避するためのものなので、バックアップ先が本リポジトリ (origin) と同じ URL になっていると、何もせずにエラーで止まります。
 
@@ -152,6 +152,7 @@ git satchel restore -r <名前> <PC名>    # 別のバックアップ先から�
 - 未コミットの変更: `refs/satchel/hosts/<PC名>/<clone名>/worktrees/<worktree>`。表示されるコマンド (`git checkout <元のコミット> && git stash apply --index <ref>`) で戻せます。main の worktree は `@main` です
 - submodule: この PC で初期化済みの同じパスの submodule に、同じように取り込みます。submodule の stash は、まだ無いものだけ stash 一覧に追加します。この PC で初期化されていない submodule は飛ばして案内を出すので、`git submodule update --init --recursive` のあと、もう一度 `git satchel restore` を実行すれば取り込めます (何度実行しても同じものは重ねて追加しません)
 - チェックアウト外に残っていた submodule のリポジトリ: この PC の同じ submodule のリポジトリ (`.git/modules/...`) に、ブランチと stash を取り込みます
+- submodule の URL が変わったとき: 保存するときに各リポジトリの origin の URL も記録します。取り込む PC の URL と違えば知らせ、submodule なら `git submodule sync --recursive` のあと `git -C <パス> fetch` するよう案内します。submodule はパスで見分けて保存するので、URL が変わっても同じ場所に保存され続けます
 
 ## 設定
 
@@ -160,7 +161,7 @@ git satchel restore -r <名前> <PC名>    # 別のバックアップ先から�
 | `satchel.remote-names.<名前>.url` | install 時に `backup` を登録 | バックアップ先リポジトリの URL。`git satchel remote` で管理する |
 | `satchel.defaultRemote` | `backup` | 既定のバックアップ先の名前 |
 | `satchel.remote` | `git satchel init` が記録 | このリポジトリが使うバックアップ先の名前。本リポジトリ (origin) と同じ URL のものは使えない |
-| `satchel.branch` | `satchel-<持ち主>-<リポジトリ名>` | バックアップ先のブランチ名。origin が無ければ `satchel-<フォルダ名>` |
+| `satchel.branch` | `git satchel init` が記録 (`satchel-<持ち主>-<リポジトリ名>`) | バックアップ先のブランチ名。origin が無ければ `satchel-<フォルダ名>` |
 | `satchel.host` | install 時の `HOSTNAME` (無ければ `hostname`) | この PC の名前。`hosts/<PC名>/` に使う |
 | `satchel.baseExclude` | `remotes` | stash の bundle から除くコミット。`all` にすると手元のどの ref にあるコミットも除く (小さくなるが、受け取る側に同じコミットが必要) |
 
@@ -264,7 +265,7 @@ PC 名は `satchel.host` の設定を使います。install.sh で入れてい�
 
 - `refs/stash` をチェーンの先端に向けていた → `git stash store` で本体を並べ直す (Git 2.51 未満でも動く)。
 - チェーンのメッセージに `git stash: ` が無く `git stash import` が失敗する → 付けた。
-- rootId が PC ごとに違う → `git stash export` と同じ固定のルートに。
+- stash チェーンの根元のコミットを PC ごとに作っていて、作った日時などで ID が PC ごとに違った → `git stash export` と同じ、作者と日時 (2001-09-17) を固定した空のコミットを根元にした。どの PC でも同じ ID になる。
 - `stash.gitconfig` の union マージだけだと、隣り合う行の削除が復活することがある → 基点と両側を比べる 3-way の集合マージに。
 - 未コミットの変更を `git stash push` → `apply` していた (変更が無いと古い stash を適用してしまう) → 作業ツリーに触れない方式で、stash 一覧とは別に保存。
 - 新しい PC での初回同期で、リモートの stash を消してしまう → 初回は和集合に。
@@ -275,11 +276,10 @@ PC 名は `satchel.host` の設定を使います。install.sh で入れてい�
 bash test/run-tests.sh
 ```
 
-一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、216 項目を確かめます (実際のリポジトリやネットワークには触れません)。
+一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、221 項目 (Git 2.51 以降では git stash export との比べ合わせを足して 224 項目) を確かめます (実際のリポジトリやネットワークには触れません)。
 
 ## まだ試せていないこと
 
-- Git 2.51 以降の `git stash import` との組み合わせ (形式は git のソースに合わせてあります)。
 - 手元の Windows・macOS の PC での実行 (GitHub Actions の Windows・Ubuntu・macOS、Git 2.56 ではテストが通っています)。
 
 ## ライセンス

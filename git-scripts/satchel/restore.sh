@@ -76,11 +76,23 @@ restore_repo() {
   git cat-file blob "$src:$dir/snapshot.bundle" >"$bundle" 2>/dev/null || : >"$bundle"
 
   log "[$label]"
+  # 保存した PC とこの PC で origin の URL が違えば、submodule の URL が変わった可能性を案内する
+  local saved_url here_url url_hint=""
+  saved_url=$(git config -f "$cfg" --get repo.origin || true)
+  here_url=$(rg config --get remote.origin.url 2>/dev/null | sed 's#://[^/@]*@#://#' || true)
+  if [ -n "$saved_url" ] && [ -n "$here_url" ] && [ "$saved_url" != "$here_url" ]; then
+    warn "$label: origin の URL が、保存した PC では $saved_url、この PC では $here_url です"
+    case "$label" in
+      */*) url_hint="submodule の URL が変わったなら、親のリポジトリで git submodule sync --recursive を実行し、git -C <パス> fetch してから再実行してください"
+           warn "$label: $url_hint" ;;
+    esac
+  fi
   if [ -n "$(rg bundle list-heads "$bundle" 2>/dev/null)" ]; then
     if ! rg fetch -q --no-tags --no-recurse-submodules "$bundle" "+$SC_SNAPSHOT_REF:refs/satchel/hosts/$name/snapshot" 2>"$SC_STATE_DIR/fetch-error.log"; then
       cat "$SC_STATE_DIR/fetch-error.log" >&2
       rg bundle verify "$bundle" >&2 || true
       warn "$label: 前提となるコミットがありません。先に git fetch (submodule なら git -C <パス> fetch) してから再実行してください"
+      [ -z "$url_hint" ] || warn "$label: $url_hint"
       rm -f "$cfg" "$bundle"
       return 1
     fi

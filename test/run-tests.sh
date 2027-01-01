@@ -550,5 +550,34 @@ bash "$WORK/toolsrc/install.sh" >/dev/null 2>&1
 check "install し直しても読み込みの行は 1 つ" [ "$(grep -c 'satchel/completion.bash' "$HOME/.bashrc")" -eq 1 ]
 git config --global --unset satchel.host
 
+echo "== 19. Git 2.51 以降の git stash export / import"
+cd "$WORK/A"
+chain() { SATCHEL_STASH_EXPORT=$1 bash -c '. "$1/lib.sh"; local_stash_list | build_chain' _ "$TOOL" 2>/dev/null; }
+if git stash export --print >/dev/null 2>&1; then
+  check "git stash export と自前のチェーンが同じコミット ID になる (Git の版が混ざっても同じ形式)" [ "$(chain 1)" = "$(chain 0)" ]
+  check "引数なしの git stash export とも同じ" [ "$(chain 1)" = "$(git stash export --print)" ]
+  check "git stash import でチェーンを読める" bash -c 'git init -q "$1/imp" && git -C "$1/imp" fetch -q "$2" "$3:refs/x" && git -C "$1/imp" stash import refs/x && [ "$(git -C "$1/imp" stash list --format=%H)" = "$(git -C "$2" stash list --format=%H)" ]' _ "$WORK" "$WORK/A" "$(chain 1)"
+else
+  echo "  (この Git には git stash export が無いので、自前のチェーンだけを試しました: $(git version))"
+fi
+
+echo "== 20. ブランチ名の固定と、submodule の URL の変更"
+git clone -q "$WORK/other-origin.git" "$WORK/H" 2>/dev/null
+cd "$WORK/H"
+git config satchel.remote backup
+HOSTNAME=machineH git satchel init >/dev/null 2>&1
+fixed=$(git config --local satchel.branch || true)
+check "init でバックアップ先のブランチ名を satchel.branch に記録する" [ -n "$fixed" ]
+git remote set-url origin "$WORK/renamed-origin.git"
+check "origin の URL が変わってもブランチ名は変わらない" [ "$(git satchel config get branch)" = "$fixed" ]
+cd "$WORK/B"
+git -C lib config remote.origin.url "$WORK/moved-lib.git"
+git satchel restore machineT/A >"$WORK/out" 2>&1 || true
+check "submodule の origin の URL が保存した PC と違えば知らせる" grep -q 'lib: origin の URL が、保存した PC では' "$WORK/out"
+check "git submodule sync --recursive を案内する" grep -q 'git submodule sync --recursive' "$WORK/out"
+git -C lib config remote.origin.url "$WORK/lib.git"
+git satchel restore machineT/A >"$WORK/out" 2>&1 || true
+check "URL が同じなら知らせない" bash -c '! grep -q "origin の URL が" "$1"' _ "$WORK/out"
+
 echo
 echo "すべて成功 ($pass 項目)"

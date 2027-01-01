@@ -30,6 +30,11 @@ fi
 log "バックアップ先: $SC_REMOTE_NAME ($SC_REMOTE)"
 sc_check_remote
 sc_check_host_name 1
+# バックアップ先のブランチ名を固定する (origin の URL が変わっても、同じブランチに保存し続けるため)
+if ! git config --local --get satchel.branch >/dev/null; then
+  git config --local satchel.branch "$SC_BRANCH"
+  log "バックアップ先のブランチ名を satchel.branch に記録しました: $SC_BRANCH"
+fi
 
 mkdir -p "$SC_STATE_DIR"
 ensure_merge_driver

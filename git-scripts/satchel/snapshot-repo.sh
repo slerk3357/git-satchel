@@ -37,6 +37,10 @@ while IFS=$'\t' read -r ref sha upstream; do
   [ "$n" -eq 0 ] || printf '%s\n' "$sha" >>"$plist"
 done < <(git for-each-ref --format='%(refname)%09%(objectname)%09%(upstream)' refs/heads)
 
+# ---- origin の URL (取り込む側で URL が変わっていないか比べる。URL に書かれた認証情報は残さない) ----
+origin_url=$(git config --get remote.origin.url 2>/dev/null | sed 's#://[^/@]*@#://#' || true)
+[ -z "$origin_url" ] || git config -f "$cfg" repo.origin "$origin_url"
+
 # ---- 作業ツリーの無いリポジトリ: どのブランチにも無い HEAD (detached) のコミットも残す ------
 if [ "$mode" = gitdir-only ] && head=$(git rev-parse -q --verify HEAD 2>/dev/null) && [ "$(unpushed_count "$head")" -ne 0 ]; then
   git config -f "$cfg" head.commit "$head"

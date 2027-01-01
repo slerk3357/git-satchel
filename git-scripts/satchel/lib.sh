@@ -272,19 +272,40 @@ chain_commit() { # $1 = 親チェーン, $2 = スタッシュ本体, $3 = 空ツ
   } | git hash-object -t commit -w --stdin
 }
 
-# 一覧 (標準入力, 古い順) からチェーンを 1 から作り直して先端を出力
+# Git 2.51 以降の git stash export / import を使えるか (SATCHEL_STASH_EXPORT=0/1 で強制できる。テスト用)
+sc_has_stash_export() {
+  case "${SATCHEL_STASH_EXPORT:-}" in 0) return 1 ;; 1) return 0 ;; esac
+  if [ -z "${SC_HAS_STASH_EXPORT:-}" ]; then
+    local v major minor
+    v=$(git version | sed -n 's/^git version \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p')
+    read -r major minor <<<"$v"
+    if [ "${major:-0}" -gt 2 ] || { [ "${major:-0}" -eq 2 ] && [ "${minor:-0}" -ge 51 ]; }; then SC_HAS_STASH_EXPORT=1; else SC_HAS_STASH_EXPORT=0; fi
+  fi
+  [ "$SC_HAS_STASH_EXPORT" = 1 ]
+}
+
+# 一覧 (標準入力, 古い順) からチェーンを 1 から作り直して先端を出力。
+# Git 2.51 以降は git stash export を使い、それより古い Git では同じ形式のチェーンを自分で作る
+# (作者・日時を固定したルートと、スタッシュ本体の作者・日時を写したチェーンなので、どちらでも同じコミット ID になる)
 build_chain() {
-  local et cur id
+  local ids et cur id
+  ids=$(awk 'NF')
+  if [ -z "$ids" ]; then root_commit; return; fi
+  if sc_has_stash_export; then
+    # export は新しい順 (stash@{0} から) に受け取る。数字だけの ID を stash@{n} と読まれないよう ^{commit} を付ける
+    # shellcheck disable=SC2046
+    git stash export --print $(printf '%s\n' "$ids" | awk '{ a[NR] = $0 } END { for (i = NR; i >= 1; i--) print a[i] "^{commit}" }')
+    return
+  fi
   et=$(empty_tree)
   cur=$(root_commit)
   while IFS= read -r id; do
-    [ -n "$id" ] || continue
     cur=$(chain_commit "$cur" "$id" "$et")
-  done
+  done <<<"$ids"
   printf '%s\n' "$cur"
 }
 
-# 一覧どおりに refs/stash を作り直す (git stash import と同じ結果。古い Git でも動くよう stash store を使う)
+# 一覧どおりに refs/stash を作り直す (Git 2.51 以降は git stash import、古い Git では同じ結果になるよう stash store を使う)
 restore_stash() { # 標準入力 = ID (古い順)
   local ids id msg current prev
   ids=$(cat)
@@ -303,12 +324,16 @@ restore_stash() { # 標準入力 = ID (古い順)
     printf '%s\n' "$current" >"$SC_STATE_DIR/previous-stash-list.txt"
   fi
 
-  git update-ref -d refs/stash 2>/dev/null || true
-  while IFS= read -r id; do
-    [ -n "$id" ] || continue
-    msg=$(git log -1 --format=%s "$id")
-    git stash store -m "$msg" "$id"
-  done <<<"$ids"
+  git update-ref -d refs/stash 2>/dev/null || true   # git stash clear と同じ
+  if sc_has_stash_export; then
+    [ -z "$(printf '%s' "$ids" | awk 'NF')" ] || git stash import "$(printf '%s\n' "$ids" | build_chain)"
+  else
+    while IFS= read -r id; do
+      [ -n "$id" ] || continue
+      msg=$(git log -1 --format=%s "$id")
+      git stash store -m "$msg" "$id"
+    done <<<"$ids"
+  fi
   log "ローカルのスタッシュ一覧を更新しました ($(printf '%s' "$ids" | awk 'NF' | wc -l | tr -d ' ') 件)"
 }
 
