@@ -104,7 +104,7 @@ git config satchel.branch satchel-<名前>
 
 ## 普段の操作
 
-git の `fetch`・`merge`・`pull`・`branch -r` と同じ分け方です。`<名前>` はバックアップ先の名前で、`git push <remote>` の `<remote>` にあたります (`-r <名前>` / `--backup-remote <名前>` でも同じ)。省略すると `git satchel init` で決めたバックアップ先を使います。
+git の `fetch`・`merge`・`pull`・`branch` と同じ分け方です。`<名前>` はバックアップ先の名前で、`git push <remote>` の `<remote>` にあたります (`-r <名前>` / `--backup-remote <名前>` でも同じ)。省略すると `git satchel init` で決めたバックアップ先を使います。
 
 | コマンド | 短縮形 | すること |
 | --- | --- | --- |
@@ -115,7 +115,7 @@ git の `fetch`・`merge`・`pull`・`branch -r` と同じ分け方です。`<�
 | `git satchel merge [<名前>]` | | fetch したものを取り込み、stash 一覧を他の PC と統合する。バックアップ先にはつながない |
 | `git satchel merge <名前>/<PC名>[/<clone名>]` | | 別の PC の clone のブランチ・未コミットの変更を取り込む (「別の PC で取り出す」を参照) |
 | `git satchel pull [<名前>[/<PC名>[/<clone名>]]]` | `git sync [<名前>]` | fetch と merge を続けて行う (プッシュしない) |
-| `git satchel branch -r [<名前>]` | | fetch 済みの `<名前>/<PC名>/<clone名>` を並べる |
+| `git satchel branch [-r \| -a] [--list <パターン>]` | | バックアップの一覧を `git branch` と同じ使い方で並べる (下を参照) |
 | `git satchel prune [<名前>] [-n]` | | この PC から無くなった clone の記録を片付ける。backup でも自動で片付けるので、先に一覧だけ見たいとき (`-n`) に使う |
 | `git satchel remote` | | バックアップ先の一覧と管理 (下を参照) |
 | `git satchel host [rename \| list \| release]` | | この PC の名前を表示する・変える。登録簿の一覧と、古い名前の手放し (「PC 名」を参照) |
@@ -126,6 +126,22 @@ git の `fetch`・`merge`・`pull`・`branch -r` と同じ分け方です。`<�
 - **push の前の取り込み:** バックアップ先に push する操作 (`backup`・`prune`・PC 名の登録) は、いつも先に pull してから push します。そのあとで別の端末が先に push していて断られたときは、自動でもう一度 pull してから push し直します。
 - **短縮形:** `git backup` は `git satchel backup`、`git sync` は `git satchel pull` の短縮形で、同じ引数・オプションをすべてそのまま受け取ります (例: `git backup work --no-push`)。
 - **対象のリポジトリ:** カレントディレクトリから自動で決まります。worktree の中ならそのリポジトリを、submodule の中なら親のリポジトリ (いちばん外側) を対象にします。submodule は親と一緒に保存されるためです。
+
+### バックアップの一覧 (`git satchel branch`)
+
+`git branch` と同じオプションで、バックアップを並べます。バックアップ先にはつながりません。
+
+| コマンド | 並べるもの |
+| --- | --- |
+| `git satchel branch` | 手元の satchel ブランチにある `<PC名>/<clone名>`。この clone のものに `*` が付く |
+| `git satchel branch -r` | fetch 済みの追跡ブランチにある `<名前>/<PC名>/<clone名>`。`git satchel merge` に渡す名前 |
+| `git satchel branch -a` | 両方。追跡ブランチの分は `remotes/<名前>/<PC名>/<clone名>` |
+| `--list <パターン>...` (`-l`) | ワイルドカードで絞り込む (例: `git satchel branch -r --list 'backup/desktop/*'`)。`git branch` と同じく、`-r`・`-a` で絞るときも `--list` を付ける |
+| `-v` / `-vv` / `--verbose` | そのバックアップを最後に変えたコミットの ID と件名も出す |
+| `--merged` / `--no-merged` | このリポジトリに取り込み済みのもの / まだのもの |
+| `--show-current` | この clone のバックアップの `<PC名>/<clone名>` |
+
+バックアップの記録を消したり名前を変えたりするオプション (`-d`・`-m` など) はありません。この PC から無くなった clone の記録は `git satchel prune` で片付けます。
 
 ### 本リポジトリに作るもの
 
@@ -159,15 +175,15 @@ git-satchel は、本リポジトリにブランチ・worktree・リモートを
 git fetch                              # 前提となる本リポジトリのコミットを取得
 git submodule update --init --recursive
 git satchel fetch                       # バックアップ先の最新を取ってくる
-git satchel branch -r                   # 取り込める <名前>/<PC名>/<clone名> の一覧
+git satchel branch -r                   # 取り込める <名前>/<PC名>/<clone名> の一覧 (--no-merged でまだのものだけ)
 git satchel merge backup/<PC名>         # その PC の clone すべての状態を取り込む
 git satchel merge backup/<PC名>/<clone名>   # その clone だけ取り込む
 git satchel pull backup/<PC名>/<clone名>    # fetch と取り込みを続けて行う
 ```
 
-clone は、一覧に出るフォルダ名 (clone 名) で指定します。取り込んだものは `refs/satchel/imported/<名前>/` の下に入り、`git branch` には出ません。ローカルのブランチや作業ツリーも変わりません。
+clone は、一覧に出るフォルダ名 (clone 名) で指定します。取り込んだものは `refs/satchel/imported/<名前>/` の下に入り、`git branch` には出ません。ローカルのブランチや作業ツリーも変わりません。bundle を本リポジトリに展開してあるので、元の PC のブランチと同じコミットをそのまま使えます。
 
-- ブランチ: `refs/satchel/imported/<名前>/branches/<PC名>/<clone名>/<ブランチ>`。続きをするなら `git switch -c <ブランチ名> refs/satchel/imported/<名前>/branches/<PC名>/<clone名>/<ブランチ>`
+- ブランチ: `refs/satchel/imported/<名前>/branches/<PC名>/<clone名>/<ブランチ>`。git は `refs/` を省いた名前でも探すので、`git merge satchel/imported/<名前>/branches/<PC名>/<clone名>/<ブランチ>` や `git switch -c <ブランチ名> satchel/imported/...` がそのまま使えます
 - 未コミットの変更: `refs/satchel/imported/<名前>/worktrees/<PC名>/<clone名>/<worktree>`。表示されるコマンド (`git checkout <元のコミット> && git stash apply --index <ref>`) で戻せます。main の worktree は `@main` です
 - submodule: この PC で初期化済みの同じパスの submodule に、同じように取り込みます。submodule の stash は、まだ無いものだけ stash 一覧に追加します。この PC で初期化されていない submodule は飛ばして案内を出すので、`git submodule update --init --recursive` のあと、もう一度 `git satchel merge` を実行すれば取り込めます (何度実行しても同じものは重ねて追加しません)
 - チェックアウト外に残っていた submodule のリポジトリ: この PC の同じ submodule のリポジトリ (`.git/modules/...`) に、ブランチと stash を取り込みます
@@ -306,7 +322,7 @@ git satchel deinit       # このリポジトリから git-satchel の記録を�
 bash test/run-tests.sh
 ```
 
-一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、240 項目 (Git 2.51 以降では git stash export との比べ合わせを足して 243 項目) を確かめます (実際のリポジトリやネットワークには触れません)。
+一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、250 項目 (Git 2.51 以降では git stash export との比べ合わせを足して 253 項目) を確かめます (実際のリポジトリやネットワークには触れません)。
 
 ## まだ試せていないこと
 

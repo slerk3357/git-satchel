@@ -71,8 +71,10 @@ case "$sub" in
     case "$cur" in -*) out -r --backup-remote --help ;;
       *) [ "$(positional_count)" -ge 1 ] || { IFS=$'\n'; out $(remote_names) $(remote_names | sed 's|$|/|') $(pc_clones); } ;; esac ;;
   branch)
-    case "$cur" in -*) out -r --remotes --help ;;
-      *) has_word -r || has_word --remotes || exit 0; [ "$(positional_count)" -ge 1 ] || out $(remote_names) ;; esac ;;
+    case "$cur" in -*) out -r --remotes -a --all -l --list -v -vv --verbose --merged --no-merged --show-current --help ;;
+      *) { has_word -l || has_word --list; } || exit 0
+         if has_word -r || has_word --remotes || has_word -a || has_word --all; then { IFS=$'\n'; out $(remote_names | sed 's|$|/|') $(pc_clones); }; fi ;;
+    esac ;;
   deinit) case "$cur" in -*) out -n --dry-run --help ;; esac ;;
   prune)
     case "$cur" in -*) out -n --dry-run --no-push -r --backup-remote --help ;;

@@ -156,7 +156,13 @@ HOSTNAME=machineB git satchel init >/dev/null
 check "B にスタッシュが届く" [ "$(stashes "$WORK/B")" = "$(stashes "$WORK/A")" ]
 HOSTNAME=machineB git satchel fetch >/dev/null
 check "git satchel branch -r に backup/machineA/A が出る" bash -c "git satchel branch -r | grep -qx '  backup/machineA/A'"
+check "merge する前は branch --no-merged に出る" bash -c "git satchel branch -r --no-merged | grep -qx '  backup/machineA/A'"
 check "merge <バックアップ先>/<PC名> はつながずに fetch 済みのものから取り込む" bash -c 'HOSTNAME=machineB git satchel merge backup/machineA >"$1" 2>&1' _ "$WORK/restore.log"
+check "取り込んだブランチは refs/ を省いた名前でそのままマージできる" bash -c 'git merge-base --is-ancestor main satchel/imported/backup/branches/machineA/A/main && git switch -q -c from-a satchel/imported/backup/branches/machineA/A/feature && git switch -q main && git branch -q -D from-a'
+check "branch --merged に取り込んだ PC の clone が出る" bash -c 'git satchel branch -r --merged | grep -qx "  backup/machineA/A"'
+check "branch -v でそのバックアップの最後のコミットも出る" bash -c 'git satchel branch -r -v --list "backup/machineA/*" | grep -q "^  backup/machineA/A [0-9a-f]\{7,\} "'
+check "branch -a では追跡ブランチの分に remotes/ が付く" bash -c 'git satchel branch -a | grep -qx "  remotes/backup/machineA/A"'
+check "branch -d は使えない (prune を案内)" bash -c 'git satchel branch -d x 2>&1 | grep -q "git satchel prune"'
 check "git branch には何も増えない (取り込んだものは refs/satchel/imported の下)" [ "$(git branch -a --format='%(refname)' | grep -c satchel || true)" -eq 0 ]
 check "git worktree list にも増えない" [ "$(git worktree list | wc -l | tr -d ' ')" -eq 1 ]
 check "git remote にも増えない" [ "$(git remote)" = origin ]
@@ -376,7 +382,8 @@ check "backup <名前> でその回だけ別のバックアップ先に保存す
 check "記録したバックアップ先は変わらない" [ "$(git config --local satchel.remote)" = work2 ]
 check "短縮形 git backup にも引数が渡る" bash -c 'HOSTNAME=machineF git backup nothing 2>&1 | grep -q "nothing がありません"'
 check "短縮形 git backup にオプションも渡る" bash -c 'HOSTNAME=machineF git backup --no-snapshot --no-push >/dev/null 2>&1'
-check "branch -r <名前> で別のバックアップ先の一覧を読む" bash -c 'HOSTNAME=machineF git satchel fetch backup >/dev/null 2>&1 && git satchel branch -r backup | grep -q "backup/machineF/F"'
+check "branch -r --list <パターン> で別のバックアップ先の一覧を読む" bash -c 'HOSTNAME=machineF git satchel fetch backup >/dev/null 2>&1 && git satchel branch -r --list "backup/*" | grep -q "backup/machineF/F"'
+check "branch -r <名前> は git branch と同じくエラー (--list を案内)" bash -c 'git satchel branch -r backup 2>&1 | grep -q -- "--list"'
 
 echo "== 14. 同じ PC 名を複数の端末で使わせない"
 check "PC 名の登録簿がバックアップ先にできている" git -C "$WORK/backup.git" rev-parse -q --verify refs/heads/satchel-hosts
@@ -587,6 +594,9 @@ check "URL が同じなら知らせない" bash -c '! grep -q "origin の URL �
 echo "== 21. fetch / merge / pull と、本リポジトリからの独立 (deinit)"
 cd "$WORK/B"
 HOSTNAME=machineB git satchel pull >/dev/null 2>&1
+check "branch --show-current でこの clone のバックアップの名前が出る" [ "$(HOSTNAME=machineB git satchel branch --show-current)" = machineB/B ]
+check "branch で手元のバックアップが並び、この clone に * が付く" bash -c 'HOSTNAME=machineB git satchel branch | grep -qx "\* machineB/B" && HOSTNAME=machineB git satchel branch | grep -qx "  machineT/A"'
+check "branch --list <パターン> で絞り込む" bash -c '[ "$(HOSTNAME=machineB git satchel branch --list "machineT/*" | grep -c machineB || true)" -eq 0 ]'
 (cd "$WORK/A" && echo fetch-test >>b.txt && git stash push -qm "fetch テスト用" -- b.txt && HOSTNAME=machineT git satchel backup >/dev/null 2>&1) || fail "A で backup できない"
 before=$(git stash list --format=%H)
 HOSTNAME=machineB git satchel fetch >"$WORK/out" 2>&1

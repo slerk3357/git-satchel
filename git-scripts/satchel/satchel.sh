@@ -18,7 +18,9 @@ usage() {
                               別の PC の clone のブランチや未コミットの変更を refs/satchel/imported/ の下に取り込む
   pull [<名前>[/<PC名>[/<clone名>]]]
                               fetch と merge を続けて行う (プッシュはしない)
-  branch -r [<名前>]          fetch 済みの <名前>/<PC名>/<clone名> を並べる
+  branch [-r | -a] [--list] [-v] [--merged | --no-merged] [<パターン>...]
+                              手元のバックアップ <PC名>/<clone名> (-r で fetch 済みの <名前>/<PC名>/<clone名>) を並べる
+                              (git branch と同じ使い方。--show-current でこの clone のバックアップの名前)
   prune [<名前>] [-n]         この PC から無くなった clone の記録を片付ける (-n で一覧だけ)
   remote [-v]                 バックアップ先の一覧。add / rename / remove / get-url / set-url / set-default で管理する
   host [rename | list | release]
