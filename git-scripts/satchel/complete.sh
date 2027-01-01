@@ -18,27 +18,31 @@ out() { local w; for w in "$@"; do case "$w" in "$cur"*) printf '%s\n' "$w" ;; e
 remote_names() { git config --global --get-regexp '^satchel\.remote-names\..*\.url$' 2>/dev/null | sed -e 's/^satchel\.remote-names\.//' -e 's/\.url .*$//'; }
 # satchel の対象のリポジトリ (いちばん外側) の手元のデータだけを読む。ネットワークにはつながない
 target() { sc_locate && printf '%s\n' "${LOC_PATH[LOC_TARGET]}"; }
-pc_clones() {
-  local t br ref h c
+irepo_of() { printf "%s/satchel/repo\n" "$(cd "$1" && sc_abs_dir "$(git rev-parse --git-common-dir)")"; }
+pc_clones() {   # 内部リポジトリの追跡ブランチにある <バックアップ先>/<PC名> と <バックアップ先>/<PC名>/<clone名>
+  local t ir br ref rk h c
   t=$(target) || return 0
+  ir=$(irepo_of "$t")
+  [ -d "$ir/.git" ] || return 0
   br=$(git -C "$t" config --get satchel.branch 2>/dev/null || sc_default_branch_in "$t")
-  for ref in "refs/satchel/remote" "refs/heads/$br"; do
-    git -C "$t" rev-parse -q --verify "$ref" >/dev/null || continue
-    git -C "$t" ls-tree --name-only "$ref:hosts" 2>/dev/null | while IFS= read -r h; do
-      printf '%s\n' "$(sc_dec "$h")"
-      git -C "$t" ls-tree --name-only "$ref:hosts/$h/clones" 2>/dev/null | while IFS= read -r c; do
-        printf '%s/%s\n' "$(sc_dec "$h")" "$(sc_dec "$c")"
+  git -C "$ir" for-each-ref --format='%(refname)' "refs/remotes/*/$br" 2>/dev/null | while IFS= read -r ref; do
+    rk=${ref#refs/remotes/}; rk=${rk%/"$br"}
+    git -C "$ir" ls-tree --name-only "$ref:hosts" 2>/dev/null | while IFS= read -r h; do
+      printf '%s/%s/\n' "$rk" "$(sc_dec "$h")"
+      git -C "$ir" ls-tree --name-only "$ref:hosts/$h/clones" 2>/dev/null | while IFS= read -r c; do
+        printf '%s/%s/%s\n' "$rk" "$(sc_dec "$h")" "$(sc_dec "$c")"
       done
     done
-    break
   done
 }
-own_old_names() {   # 手元に取り込んである登録簿から、この端末の名前 (今の名前を除く)
-  local t me cur_host
+own_old_names() {   # 内部リポジトリに取り込んである登録簿から、この端末の名前 (今の名前を除く)
+  local t ir me cur_host
   t=$(target) || return 0
+  ir=$(irepo_of "$t")
+  [ -d "$ir/.git" ] || return 0
   me=$(sc_device_id)
   cur_host=$(git -C "$t" config --get satchel.host 2>/dev/null || sc_default_host)
-  (cd "$t" && reg_names_of "$me") | grep -vxF -- "$cur_host" || true
+  (cd "$ir" && reg_names_of "$me") | grep -vxF -- "$cur_host" || true
 }
 has_word() { local w x=$1; for w in ${words[@]+"${words[@]}"}; do [ "$w" = "$x" ] && return 0; done; return 1; }
 positional_count() { local w n=0 skip=0; for w in ${words[@]+"${words[@]}"}; do
@@ -47,7 +51,7 @@ positional_count() { local w n=0 skip=0; for w in ${words[@]+"${words[@]}"}; do
   done; echo "$n"; }
 
 if [ "${#args[@]}" -eq 1 ]; then
-  out init backup sync restore prune remote host config help
+  out init backup fetch merge pull branch prune remote host config deinit help
   exit 0
 fi
 
@@ -60,15 +64,19 @@ case "$sub" in
   backup)
     case "$cur" in -*) out --no-snapshot --no-push -r --backup-remote --help ;;
       *) [ "$(positional_count)" -ge 1 ] || out $(remote_names) ;; esac ;;
-  sync)
+  fetch | sync)
     case "$cur" in -*) out -r --backup-remote --help ;;
       *) [ "$(positional_count)" -ge 1 ] || out $(remote_names) ;; esac ;;
+  merge | pull)
+    case "$cur" in -*) out -r --backup-remote --help ;;
+      *) [ "$(positional_count)" -ge 1 ] || { IFS=$'\n'; out $(remote_names) $(remote_names | sed 's|$|/|') $(pc_clones); } ;; esac ;;
+  branch)
+    case "$cur" in -*) out -r --remotes --help ;;
+      *) has_word -r || has_word --remotes || exit 0; [ "$(positional_count)" -ge 1 ] || out $(remote_names) ;; esac ;;
+  deinit) case "$cur" in -*) out -n --dry-run --help ;; esac ;;
   prune)
     case "$cur" in -*) out -n --dry-run --no-push -r --backup-remote --help ;;
       *) [ "$(positional_count)" -ge 1 ] || out $(remote_names) ;; esac ;;
-  restore)
-    case "$cur" in -*) out -r --backup-remote --help ;;
-      *) [ "$(positional_count)" -ge 1 ] || { IFS=$'\n'; out $(pc_clones); } ;; esac ;;
   remote)
     if [ "${#words[@]}" -eq 0 ]; then out -v --verbose add rename remove rm get-url set-url set-default help; exit 0; fi
     case "$cur" in -*) case "${words[0]}" in add | set-url) out --allow-public ;; esac; exit 0 ;; esac

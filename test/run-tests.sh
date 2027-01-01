@@ -153,19 +153,23 @@ setup_machine B
 cd "$WORK/B"
 HOSTNAME=machineB git satchel init >/dev/null
 check "B にスタッシュが届く" [ "$(stashes "$WORK/B")" = "$(stashes "$WORK/A")" ]
-check "一覧に machineA が出る" bash -c "HOSTNAME=machineB git satchel restore | grep -q machineA"
-HOSTNAME=machineB git satchel restore machineA >"$WORK/restore.log"
-check "未プッシュの main が届く" [ "$(git rev-parse satchel/machineA/A/main)" = "$(git -C "$WORK/A" rev-parse main)" ]
-check "未 publish の feature が届く" [ "$(git rev-parse satchel/machineA/A/feature)" = "$(git -C "$WORK/A" rev-parse feature)" ]
-check "2 つ目の worktree の topic ブランチも届く" git rev-parse -q --verify satchel/machineA/A/topic
-w=refs/satchel/hosts/machineA/A/worktrees/@main
+HOSTNAME=machineB git satchel fetch >/dev/null
+check "git satchel branch -r に backup/machineA/A が出る" bash -c "git satchel branch -r | grep -qx '  backup/machineA/A'"
+check "merge <バックアップ先>/<PC名> はつながずに fetch 済みのものから取り込む" bash -c 'HOSTNAME=machineB git satchel merge backup/machineA >"$1" 2>&1' _ "$WORK/restore.log"
+check "git branch には何も増えない (取り込んだものは refs/satchel/imported の下)" [ "$(git branch -a --format='%(refname)' | grep -c satchel || true)" -eq 0 ]
+check "git worktree list にも増えない" [ "$(git worktree list | wc -l | tr -d ' ')" -eq 1 ]
+check "git remote にも増えない" [ "$(git remote)" = origin ]
+check "未プッシュの main が届く" [ "$(git rev-parse refs/satchel/imported/backup/branches/machineA/A/main)" = "$(git -C "$WORK/A" rev-parse main)" ]
+check "未 publish の feature が届く" [ "$(git rev-parse refs/satchel/imported/backup/branches/machineA/A/feature)" = "$(git -C "$WORK/A" rev-parse feature)" ]
+check "2 つ目の worktree の topic ブランチも届く" git rev-parse -q --verify refs/satchel/imported/backup/branches/machineA/A/topic
+w=refs/satchel/imported/backup/worktrees/machineA/A/@main
 git checkout -q "$w^1" && git stash apply -q --index "$w"
 check "main worktree の変更を再現できる (ignore 対象以外)" [ "$(state "$WORK/B")" = "$(cd "$WORK/A" && mv ignored.log "$WORK/ig" && state . ; mv "$WORK/ig" ignored.log)" ]
 git reset -q --hard && git clean -qfd && git switch -q main
-check "submodule lib に lib-work ブランチが届く" [ "$(git -C lib rev-parse satchel/machineA/A/lib-work)" = "$(git -C "$WORK/A/lib" rev-parse lib-work)" ]
+check "submodule lib に lib-work ブランチが届く" [ "$(git -C lib rev-parse refs/satchel/imported/backup/branches/machineA/A/lib-work)" = "$(git -C "$WORK/A/lib" rev-parse lib-work)" ]
 check "submodule lib のスタッシュが届く" bash -c "git -C lib stash list --format=%s | grep -q 'lib のスタッシュ'"
-check "submodule lib の未コミットの変更が届く" git -C lib rev-parse -q --verify refs/satchel/hosts/machineA/A/worktrees/@main
-d=refs/satchel/hosts/machineA/A/worktrees/@main
+check "submodule lib の未コミットの変更が届く" git -C lib rev-parse -q --verify refs/satchel/imported/backup/worktrees/machineA/A/@main
+d=refs/satchel/imported/backup/worktrees/machineA/A/@main
 git -C lib/deep checkout -q "$d^1" && git -C lib/deep stash apply -q --index "$d"
 check "deep の変更を戻すと A と同じ内容" diff -q lib/deep/d.txt "$WORK/A/lib/deep/d.txt"
 git -C lib/deep checkout -q -- .
@@ -189,7 +193,7 @@ echo b-race >>b.txt && git stash push -qm "B の競合用" -- b.txt
 HOSTNAME=machineB git satchel backup --no-push >/dev/null
 (cd "$WORK/A" && echo race >race.txt && HOSTNAME=machineA git satchel backup >/dev/null)
 a_tip=$(git -C "$WORK/backup.git" rev-parse satchel-main)
-b_tip=$(git rev-parse satchel-main)
+b_tip=$(git -C .git/satchel/repo rev-parse satchel-main)
 HOSTNAME=machineB bash -c 'source "$1/lib.sh"; do_push' _ "$TOOL" >"$WORK/out" 2>&1 || { cat "$WORK/out" >&2; fail "先に更新されたバックアップ先に push し直せない"; }
 check "push が断られたら取り込み直して push し直す" grep -q '取り込み直してからプッシュし直します' "$WORK/out"
 check "A の更新も B の更新もバックアップ先に入る" bash -c 'git -C "$1" merge-base --is-ancestor "$2" satchel-main && git -C "$1" merge-base --is-ancestor "$3" satchel-main' _ "$WORK/backup.git" "$a_tip" "$b_tip"
@@ -207,7 +211,7 @@ HOSTNAME=machineA git satchel backup --no-snapshot >/dev/null
 cd "$WORK/B"
 if HOSTNAME=machineB git satchel sync >/dev/null 2>"$WORK/err"; then fail "baseExclude=all で前提が無いのに成功した"; fi
 check "baseExclude=all だと B で分かりやすく止まる" grep -q 'bundle を取り込めません' "$WORK/err"
-check "止まった B の satchel-main 作業ツリーは汚れていない" bash -c '[ -z "$(git -C .git/satchel/worktree status --porcelain)" ]'
+check "止まった B の satchel-main 作業ツリーは汚れていない" bash -c '[ -z "$(git -C .git/satchel/repo status --porcelain)" ]'
 git -C "$WORK/A" config --unset satchel.baseExclude
 (cd "$WORK/A" && HOSTNAME=machineA git satchel backup >/dev/null)
 HOSTNAME=machineB git satchel sync >/dev/null
@@ -272,7 +276,7 @@ HOSTNAME=machineA git satchel init >/dev/null
 HOSTNAME=machineA git satchel backup >/dev/null
 check "2 つ目の clone もエラーにならず clones/A2 に保存される" [ "$(mstree 'hosts/machineA/clones/A2/snapshot.gitconfig')" -eq 1 ]
 check "1 つ目の clone の保存は上書きされない" [ "$(cfgget machineA/A snapshot.head)" = "$head_a" ]
-check "一覧に machineA/A と machineA/A2 が出る" bash -c 'out=$(git satchel restore); echo "$out" | grep -qx "  machineA/A" && echo "$out" | grep -qx "  machineA/A2"'
+check "一覧に machineA/A と machineA/A2 が出る" bash -c 'git satchel fetch >/dev/null 2>&1; out=$(git satchel branch -r); echo "$out" | grep -qx "  backup/machineA/A" && echo "$out" | grep -qx "  backup/machineA/A2"'
 setup_machine other/A
 cd "$WORK/other/A"
 echo same-folder-name >>a.txt
@@ -305,8 +309,8 @@ cfgget machineX/A snapshot.host >/dev/null
 check "初期化されていない submodule は記録しない" bash -c '! git config -f "$1" --get-regexp "submodule|uninitialized" >/dev/null' _ "$WORK/cfgget.tmp"
 check "deinit で残った lib も、保存するものが無ければ保存しない" [ "$(mstree 'hosts/machineX/clones/A/orphans/')" -eq 0 ]
 cd "$WORK/B"
-HOSTNAME=machineB git satchel restore machineA/A2 >/dev/null
-check "別の PC の同じ submodule に、残っていたブランチが届く" [ "$(git -C lib rev-parse satchel/machineA/A2/lib-left)" = "$(git --git-dir="$WORK/A2/.git/modules/lib" --work-tree="$WORK/A2/.git/modules/lib" rev-parse lib-left)" ]
+HOSTNAME=machineB git satchel pull backup/machineA/A2 >/dev/null
+check "別の PC の同じ submodule に、残っていたブランチが届く" [ "$(git -C lib rev-parse refs/satchel/imported/backup/branches/machineA/A2/lib-left)" = "$(git --git-dir="$WORK/A2/.git/modules/lib" --work-tree="$WORK/A2/.git/modules/lib" rev-parse lib-left)" ]
 check "残っていた stash も届く" bash -c "git -C lib stash list --format=%s | grep -q '取り残しの stash'"
 mv "$WORK/A2" "$WORK/A2-moved"
 cd "$WORK/A"
@@ -371,7 +375,7 @@ check "backup <名前> でその回だけ別のバックアップ先に保存す
 check "記録したバックアップ先は変わらない" [ "$(git config --local satchel.remote)" = work2 ]
 check "短縮形 git backup にも引数が渡る" bash -c 'HOSTNAME=machineF git backup nothing 2>&1 | grep -q "nothing がありません"'
 check "短縮形 git backup にオプションも渡る" bash -c 'HOSTNAME=machineF git backup --no-snapshot --no-push >/dev/null 2>&1'
-check "restore -r で別のバックアップ先から一覧を読む" bash -c 'HOSTNAME=machineF git satchel restore -r backup | grep -q "machineF/F"'
+check "branch -r <名前> で別のバックアップ先の一覧を読む" bash -c 'HOSTNAME=machineF git satchel fetch backup >/dev/null 2>&1 && git satchel branch -r backup | grep -q "backup/machineF/F"'
 
 echo "== 14. 同じ PC 名を複数の端末で使わせない"
 check "PC 名の登録簿がバックアップ先にできている" git -C "$WORK/backup.git" rev-parse -q --verify refs/heads/satchel-hosts
@@ -414,7 +418,7 @@ check "ほかの PC 名の下の clone の記録はそのまま" [ "$(mstree 'ho
 check "新しい名前が登録される" [ -n "$(regid machineR)" ]
 check "古い名前もこの端末のものとして残す" [ "$(regid machineA)" = "$(regid machineR)" ]
 check "移す前の記録は履歴から取り出せる" bash -c 'git -C "$1" log --format=%H satchel-main -- hosts/machineA/clones/A/snapshot.gitconfig | grep -q .' _ "$WORK/backup.git"
-check "一覧に新しい名前で出る" bash -c 'git satchel restore | grep -qx "  machineR/A"'
+check "一覧に新しい名前で出る" bash -c 'git satchel fetch >/dev/null 2>&1; git satchel branch -r | grep -qx "  backup/machineR/A"'
 git config --global satchel.host machineS
 git satchel backup >/dev/null 2>&1
 check "git config で直接変えても次の backup で移る" [ "$(mstree 'hosts/machineS/clones/A/snapshot.gitconfig')" -eq 1 ]
@@ -473,7 +477,7 @@ check "バックアップ先の URL は remote-names.<名前>.url で読める" 
 check "バックアップ先の URL は config では変えない" bash -c '! git satchel config set remote-names.backup.url x 2>/dev/null'
 check "branch は --global に書けない" bash -c '! git satchel config set --global branch x 2>/dev/null'
 git satchel config set branch satchel-moved >/dev/null
-check "branch を変えると手元の satchel ブランチの名前も変わる" git rev-parse -q --verify refs/heads/satchel-moved
+check "branch を変えると手元の satchel ブランチの名前も変わる" git -C .git/satchel/repo rev-parse -q --verify refs/heads/satchel-moved
 check "branch の設定も変わる" [ "$(git config --local satchel.branch)" = satchel-moved ]
 git satchel backup >/dev/null 2>&1
 check "変えたあとの backup は新しい名前で push する" git -C "$WORK/backup.git" rev-parse -q --verify refs/heads/satchel-moved
@@ -511,11 +515,11 @@ echo "== 18. 入力補完"
 cd "$WORK/A/lib"
 comp() { git satchel __complete "$@" 2>/dev/null; }
 check "サブコマンドを補完する" bash -c '[ "$(git satchel __complete c | tr "\n" " ")" = "config " ]'
-check "サブコマンドの一覧が全部出る" [ "$(comp "" | wc -l | tr -d ' ')" -eq 9 ]
+check "サブコマンドの一覧が全部出る" [ "$(comp "" | wc -l | tr -d ' ')" -eq 12 ]
 check "backup のバックアップ先の名前を補完する" bash -c 'git satchel __complete backup "" | grep -qx backup'
-check "-r のあとはバックアップ先の名前" bash -c 'git satchel __complete restore -r b | grep -qx backup'
+check "-r のあとはバックアップ先の名前" bash -c 'git satchel __complete merge -r b | grep -qx backup'
 check "backup のオプションを補完する" bash -c 'git satchel __complete backup --no- | grep -qx -- --no-push'
-check "restore は PC名/clone を補完する" bash -c 'git satchel __complete restore machineT/ | grep -qx machineT/A'
+check "merge は <バックアップ先>/<PC名>/<clone名> を補完する" bash -c 'git satchel fetch >/dev/null 2>&1; git satchel __complete merge backup/machineT/ | grep -qx backup/machineT/A'
 check "config の list / get / set / unset を補完する" bash -c '[ "$(git satchel __complete config "" | head -n 4 | tr "\n" " ")" = "list get set unset " ]'
 check "config get の名前を補完する" bash -c 'git satchel __complete config get ba | grep -qx baseExclude && git satchel __complete config get ba | grep -qx backupPath'
 check "config set には変えられる名前だけ出す" bash -c '! git satchel __complete config set ba | grep -qx backupPath'
@@ -572,12 +576,39 @@ git remote set-url origin "$WORK/renamed-origin.git"
 check "origin の URL が変わってもブランチ名は変わらない" [ "$(git satchel config get branch)" = "$fixed" ]
 cd "$WORK/B"
 git -C lib config remote.origin.url "$WORK/moved-lib.git"
-git satchel restore machineT/A >"$WORK/out" 2>&1 || true
+git satchel pull backup/machineT/A >"$WORK/out" 2>&1 || true
 check "submodule の origin の URL が保存した PC と違えば知らせる" grep -q 'lib: origin の URL が、保存した PC では' "$WORK/out"
 check "git submodule sync --recursive を案内する" grep -q 'git submodule sync --recursive' "$WORK/out"
 git -C lib config remote.origin.url "$WORK/lib.git"
-git satchel restore machineT/A >"$WORK/out" 2>&1 || true
+git satchel pull backup/machineT/A >"$WORK/out" 2>&1 || true
 check "URL が同じなら知らせない" bash -c '! grep -q "origin の URL が" "$1"' _ "$WORK/out"
+
+echo "== 21. fetch / merge / pull と、本リポジトリからの独立 (deinit)"
+cd "$WORK/B"
+HOSTNAME=machineB git satchel pull >/dev/null 2>&1
+(cd "$WORK/A" && echo fetch-test >>b.txt && git stash push -qm "fetch テスト用" -- b.txt && HOSTNAME=machineT git satchel backup >/dev/null 2>&1) || fail "A で backup できない"
+before=$(git stash list --format=%H)
+HOSTNAME=machineB git satchel fetch >"$WORK/out" 2>&1
+check "fetch は追跡ブランチを進める" bash -c 'git -C .git/satchel/repo rev-parse -q --verify refs/remotes/backup/satchel-main >/dev/null && grep -q "を取ってきました" "$1"' _ "$WORK/out"
+check "fetch はスタッシュ一覧を変えない" [ "$(git stash list --format=%H)" = "$before" ]
+check "fetch はマージしていない変更があると知らせる" grep -q 'git satchel merge で取り込めます' "$WORK/out"
+HOSTNAME=machineB git satchel merge >/dev/null 2>&1
+check "merge で A のスタッシュが一覧に入る" bash -c 'git stash list --format=%s | grep -q "fetch テスト用"'
+check "backup で push すると追跡ブランチも進む" [ "$(git -C "$WORK/A/.git/satchel/repo" rev-parse refs/remotes/backup/satchel-main)" = "$(git -C "$WORK/backup.git" rev-parse satchel-main)" ]
+check "全体の設定にマージドライバを書かない" bash -c '! git config --global --get merge.satchel-take-theirs.driver'
+check "マージドライバは内部リポジトリにだけある" git -C .git/satchel/repo config --get merge.satchel-take-theirs.driver
+check "本リポジトリの設定には satchel.* のほか何も足さない" bash -c '! git config --local --get-regexp "^merge\.satchel|^core\.longpaths"'
+git satchel deinit -n >"$WORK/out" 2>&1
+check "deinit -n は消すものを並べるだけ" bash -c 'grep -q "消す対象です" "$1" && [ -d .git/satchel ]' _ "$WORK/out"
+stash_before=$(git stash list --format=%H)
+git satchel deinit >/dev/null 2>&1
+check "deinit で <.git>/satchel が消える" [ ! -e .git/satchel ]
+check "deinit で refs/satchel の下が消える (submodule の分も)" bash -c '[ -z "$(git for-each-ref refs/satchel/)" ] && [ -z "$(git -C lib for-each-ref refs/satchel/)" ]'
+check "deinit で satchel.* の設定が消える" bash -c '! git config --local --get-regexp "^satchel\."'
+check "deinit してもスタッシュ一覧は残る" [ "$(git stash list --format=%H)" = "$stash_before" ]
+git config satchel.branch satchel-main
+HOSTNAME=machineB git satchel init >/dev/null 2>&1
+check "deinit のあと init し直せる" git -C .git/satchel/repo rev-parse -q --verify refs/heads/satchel-main
 
 echo
 echo "すべて成功 ($pass 項目)"

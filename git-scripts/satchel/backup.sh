@@ -65,7 +65,7 @@ if [ "$snapshot" = 1 ]; then
   if [ "$SC_HOST_CONFIRMED" = 1 ]; then
     while IFS= read -r o; do
       [ -n "$o" ] && [ "$o" != "$host" ] && [ -d "$SC_WT/hosts/$(enc "$o")/clones" ] && dirs+=("$SC_WT/hosts/$(enc "$o")")
-    done < <(reg_names_of "$(sc_device_id)")
+    done < <(cd "$SC_IREPO" && reg_names_of "$(sc_device_id)")
   fi
   for hd in "${dirs[@]}"; do
     for d in "$hd"/clones/*/; do

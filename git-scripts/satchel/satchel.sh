@@ -12,9 +12,13 @@ usage() {
   backup [<名前>] [--no-snapshot] [--no-push]
                               stash 一覧を他の PC と統合し、この PC の状態を保存してプッシュする
                               <名前> でその回だけバックアップ先を選ぶ (git push <remote> と同じ)
-  sync [<名前>]               stash 一覧を他の PC と統合するだけ (プッシュしない)
-  restore [-r <名前>] [<PC名>[/<clone名>]]
-                              PC 名なしで一覧、ありでその PC (の clone) の状態を取り込む
+  fetch [<名前>]              バックアップ先の最新を、内部リポジトリの追跡ブランチに取ってくるだけ
+  merge [<名前>]              fetch したものを取り込み、stash 一覧を他の PC と統合する (つながない)
+  merge <名前>/<PC名>[/<clone名>]
+                              別の PC の clone のブランチや未コミットの変更を refs/satchel/imported/ の下に取り込む
+  pull [<名前>[/<PC名>[/<clone名>]]]
+                              fetch と merge を続けて行う (プッシュはしない)
+  branch -r [<名前>]          fetch 済みの <名前>/<PC名>/<clone名> を並べる
   prune [<名前>] [-n]         この PC から無くなった clone の記録を片付ける (-n で一覧だけ)
   remote [-v]                 バックアップ先の一覧。add / rename / remove / get-url / set-url / set-default で管理する
   host [rename | list | release]
@@ -23,10 +27,12 @@ usage() {
   config list | get | set | unset [--local | --global] [--show-scope] [--show-origin] ...
                               satchel の設定を git config と同じ使い方で読む・変える
                               get --all で、今いる場所から見た設定の重なりをすべて出す
+  deinit [-n]                 このリポジトリから git-satchel が作ったものをすべて消す (-n で一覧だけ)
   help                        この説明を表示する
 
 worktree や submodule の中で実行しても、親のリポジトリ (いちばん外側) を対象にします。
-短縮形 (install.sh が、同じ名前の別名やコマンドが無いときだけ登録): git backup / git sync
+git-satchel が本リポジトリに作るのは <.git>/satchel・refs/satchel/・satchel.* の設定だけです。
+短縮形 (install.sh が、同じ名前の別名やコマンドが無いときだけ登録): git backup / git sync (= git satchel pull)
 短縮形にも同じ引数・オプションを渡せます (例: git backup work --no-push)
 USAGE
 }
@@ -48,7 +54,8 @@ goto_top() {
 cmd=${1:-help}
 [ $# -eq 0 ] || shift
 case "$cmd" in
-  init | sync | backup | restore | prune) goto_top; exec bash "$dir/$cmd.sh" "$@" ;;
+  init | backup | fetch | merge | pull | branch | prune | deinit) goto_top; exec bash "$dir/$cmd.sh" "$@" ;;
+  sync) goto_top; exec bash "$dir/pull.sh" "$@" ;;   # 以前の名前
   remote) exec bash "$dir/remote.sh" "$@" ;;
   host) goto_top; exec bash "$dir/host.sh" "$@" ;;
   config) exec bash "$dir/config.sh" "$@" ;;   # 今いる場所を見るので、移らない

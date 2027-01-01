@@ -105,17 +105,19 @@ effective() { layers "$1" all | tail -n 1 | cut -f3-; }
 
 # ---- satchel が求める値 ----
 common_dir() { (cd "$1" && sc_abs_dir "$(git rev-parse --git-common-dir)"); }
+irepo() { printf '%s/satchel/repo\n' "$(common_dir "$T")"; }
 clone_id() { local f; f=$(common_dir "$T")/satchel/clone-id; [ -s "$f" ] && cat "$f" || true; }
 clone_name() { # 手元の satchel ブランチから、この clone の名前を探す (無ければ次に付く名前)
   local id ref host c f cd
   id=$(clone_id); host=$(effective satchel.host)
   ref=refs/heads/$(effective satchel.branch)
-  if [ -n "$id" ] && git -C "$T" rev-parse -q --verify "$ref" >/dev/null; then
+  local ir; ir=$(irepo)
+  if [ -n "$id" ] && [ -d "$ir/.git" ] && git -C "$ir" rev-parse -q --verify "$ref" >/dev/null; then
     f=$(mktemp)
     while IFS= read -r c; do
-      git -C "$T" cat-file blob "$ref:hosts/$(sc_enc "$host")/clones/$c/snapshot.gitconfig" >"$f" 2>/dev/null || continue
+      git -C "$ir" cat-file blob "$ref:hosts/$(sc_enc "$host")/clones/$c/snapshot.gitconfig" >"$f" 2>/dev/null || continue
       if [ "$(git config -f "$f" --get snapshot.cloneid || true)" = "$id" ]; then rm -f "$f"; sc_dec "$c"; echo; return; fi
-    done < <(git -C "$T" ls-tree --name-only "$ref:hosts/$(sc_enc "$host")/clones" 2>/dev/null || true)
+    done < <(git -C "$ir" ls-tree --name-only "$ref:hosts/$(sc_enc "$host")/clones" 2>/dev/null || true)
     rm -f "$f"
   fi
   cd=$(common_dir "$T")
@@ -265,9 +267,10 @@ case "$key" in
     if [ "$mode" = unset ]; then new=$(sc_default_branch_in "$T"); else new=$val; fi
     git check-ref-format --branch "$new" >/dev/null 2>&1 || die "ブランチ名として使えません: $new"
     case "$new" in */*) die "ブランチ名に / は使えません。satchel-<名前> のようにハイフンでつないでください" ;; esac
-    if [ "$new" != "$old" ] && git -C "$T" rev-parse -q --verify "refs/heads/$old" >/dev/null; then
-      git -C "$T" rev-parse -q --verify "refs/heads/$new" >/dev/null && die "手元にブランチ $new がすでにあります"
-      git -C "$T" branch -m "$old" "$new"   # 作業用の worktree も新しい名前のブランチを指したままになる
+    ir=$(irepo)
+    if [ "$new" != "$old" ] && [ -d "$ir/.git" ] && git -C "$ir" rev-parse -q --verify "refs/heads/$old" >/dev/null; then
+      git -C "$ir" rev-parse -q --verify "refs/heads/$new" >/dev/null && die "手元にブランチ $new がすでにあります"
+      git -C "$ir" branch -m "$old" "$new"   # 内部リポジトリの HEAD も新しい名前のブランチを指す
       log "手元の satchel ブランチ $old を $new に変えました"
       log "バックアップ先の $old はそのまま残ります。次の backup で $new として push します"
     fi

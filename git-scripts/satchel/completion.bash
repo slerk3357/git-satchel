@@ -12,5 +12,8 @@ _git_satchel() {
   for ((i = start; i <= cword; i++)); do args[${#args[@]}]=${words[i]-}; done
   local IFS=$'\n'
   COMPREPLY=($(git satchel __complete "${args[@]}" 2>/dev/null))
-  for ((i = 0; i < ${#COMPREPLY[@]}; i++)); do COMPREPLY[i]="${COMPREPLY[i]} "; done
+  # 値の後ろに空白を足す (<バックアップ先>/<PC名>/ のように / で終わる途中の候補には足さない)
+  for ((i = 0; i < ${#COMPREPLY[@]}; i++)); do
+    case "${COMPREPLY[i]}" in */) ;; *) COMPREPLY[i]="${COMPREPLY[i]} " ;; esac
+  done
 }

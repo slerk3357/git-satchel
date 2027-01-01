@@ -37,24 +37,27 @@ mkdir -p "$dest"
 cp -f "$src"/*.sh "$src"/completion.bash "$dest"/
 echo "インストールしました: $dest"
 
-git config --global merge.satchel-take-theirs.name "Always take theirs (satchel bundle)"
-git config --global merge.satchel-take-theirs.driver "cp -f %B %A"
+# 以前の版が全体の設定に書いたマージドライバは、内部リポジトリに移したので消す
+git config --global --remove-section merge.satchel-take-theirs 2>/dev/null || true
 git config --global alias.satchel '!bash ~/.git-scripts/satchel/satchel.sh'
 echo "登録しました: git satchel"
 
 # 短縮形は、同じ名前の別名やコマンドがまだ無いときだけ登録する
 # (自分で決めた git backup / git sync を上書きしない。git-extras の git sync のような
 #  git-<名前> のコマンドがあると git はそちらを先に使うので、その場合も登録しない)
-for sub in backup sync; do
-  want="!git satchel $sub"
+# git backup = git satchel backup、git sync = git satchel pull
+for pair in backup:backup sync:pull; do
+  sub=${pair%%:*} to=${pair#*:}
+  want="!git satchel $to"
   have=$(git config --global --get "alias.$sub" || true)
+  [ "$have" != "!git satchel $sub" ] || have=$want   # 以前の版が登録した短縮形は書き換える
   if [ -z "$have" ] && { command -v "git-$sub" >/dev/null 2>&1 || [ -e "$(git --exec-path)/git-$sub" ]; }; then
-    echo "git $sub は同じ名前のコマンドがあるため登録しませんでした。git satchel $sub を使ってください"
+    echo "git $sub は同じ名前のコマンドがあるため登録しませんでした。git satchel $to を使ってください"
   elif [ -z "$have" ] || [ "$have" = "$want" ]; then
     git config --global "alias.$sub" "$want"
-    echo "登録しました: git $sub (git satchel $sub の短縮形)"
+    echo "登録しました: git $sub (git satchel $to の短縮形)"
   else
-    echo "git $sub は別の別名 ($have) があるため登録しませんでした。git satchel $sub を使ってください"
+    echo "git $sub は別の別名 ($have) があるため登録しませんでした。git satchel $to を使ってください"
   fi
 done
 
@@ -114,7 +117,7 @@ fi
 
 echo
 echo "設定した内容 (~/.gitconfig):"
-git config --global --get-regexp '^(satchel\.|alias\.(satchel|backup|sync)$|merge\.satchel-take-theirs\.)' | sed 's/^/  /'
+git config --global --get-regexp '^(satchel\.|alias\.(satchel|backup|sync)$)' | sed 's/^/  /'
 echo "  (satchel.defaultRemote が無ければ、既定のバックアップ先は backup)"
 echo "スクリプトの置き場所: $dest"
 echo

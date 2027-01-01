@@ -5,7 +5,9 @@
 #   スタッシュ本体コミット     : refs/stash の各エントリ (W コミット。^2 が index, ^3 が untracked)
 #   スタッシュチェーンコミット : ^1 が 1 つ前のチェーン, ^2 がスタッシュ本体のラッパー
 #                                (git stash export と同じ形式。空ツリー・"git stash: " 接頭辞)
-#   satchel ブランチ           : stash.gitconfig と stashes.bundle だけを持つ孤児ブランチ
+#   satchel ブランチ           : stash.gitconfig・stashes.bundle・hosts/ を持つ孤児ブランチ
+#   内部リポジトリ             : <.git>/satchel/repo。satchel ブランチ・バックアップ先の追跡ブランチ・PC 名の登録簿を置く。
+#                                本リポジトリにはブランチ・worktree・リモートを作らない (refs/satchel/ と satchel.* の設定だけ)
 
 set -euo pipefail
 
@@ -40,6 +42,12 @@ sc_load_remote() {
   if [ -z "$SC_REMOTE" ]; then
     case "$SC_REMOTE_NAME" in */* | *:* | *\\*) SC_REMOTE=$SC_REMOTE_NAME ;; esac
   fi
+  sc_set_tracking_ref
+}
+# バックアップ先の追跡ブランチ (内部リポジトリの refs/remotes/<バックアップ先>/<ブランチ>)
+sc_set_tracking_ref() {
+  SC_REMOTE_KEY=$(printf '%s' "$SC_REMOTE_NAME" | tr -c 'A-Za-z0-9._@-' '-')
+  SC_REMOTE_REF=refs/remotes/$SC_REMOTE_KEY/$SC_BRANCH
 }
 sc_load_remote
 
@@ -49,6 +57,7 @@ sc_use_remote() {
   url=$(git config --get "satchel.remote-names.$1.url" 2>/dev/null) ||
     die "バックアップ先 $1 がありません。git satchel remote -v で確認し、git satchel remote add $1 <URL> で追加してください"
   SC_REMOTE_NAME=$1 SC_REMOTE=$url
+  sc_set_tracking_ref
 }
 
 # このツールは「本リポジトリにプッシュできない分」の退避用なので、バックアップ先が本リポジトリ (origin) と
@@ -81,17 +90,18 @@ SC_BUNDLE_FILE=stashes.bundle
 SC_REF_NS=refs/satchel
 SC_EXPORT_REF=$SC_REF_NS/export-stashes      # 再構成したスタッシュチェーンの先端 (GC 保護も兼ねる)
 SC_PREV_REF=$SC_REF_NS/previous-stashes      # 直前のローカルスタッシュ一覧のチェーン (上書き前の保険)
-SC_REMOTE_REF=$SC_REF_NS/remote              # リモートの satchel ブランチ
-SC_IMPORT_REF=$SC_REF_NS/imported            # bundle から取り込んだチェーン
+SC_IMPORT_REF=$SC_REF_NS/bundle-import      # bundle から取り込んだチェーン (一時的)
 SC_SNAPSHOT_REF=$SC_REF_NS/snapshot          # この環境の状態のスナップショット (git satchel backup で更新)
-SC_RESTORED_NS=refs/remotes/satchel       # 他の環境から復元したブランチ (git satchel restore)
+SC_RESTORED_NS=$SC_REF_NS/imported           # 他の環境から取り込んだもの (git satchel import)
 
 # スナップショット用の固定の作者・日時 (状態が同じなら同じコミット ID になり、無駄なコミットが増えない)
 SC_SNAP_IDENT="satchel <satchel@localhost> 0 +0000"
 
 SC_COMMON_DIR=$(cd "$(git rev-parse --git-common-dir)" && pwd)
 SC_STATE_DIR=$SC_COMMON_DIR/satchel
-SC_DEFAULT_WT=$SC_STATE_DIR/worktree
+SC_IREPO=$SC_STATE_DIR/repo                 # 内部リポジトリ (作業ツリーも兼ねる)
+SC_WT=$SC_IREPO
+ig() { git -C "$SC_IREPO" "$@"; }
 
 # git stash export が作るルートコミットと同じ (固定の作者・日時なので全環境で同じ ID になる)
 SC_ROOT_IDENT="git stash <git@stash> 1000684800 +0000"
@@ -126,21 +136,22 @@ sc_check_host_name() {
   local reg=$1 host me rc=0 owner
   host=$(host_label)
   me=$(sc_device_id)
-  reg_fetch "$SC_REMOTE" || rc=$?
+  sc_ensure_irepo
+  (cd "$SC_IREPO" && reg_fetch "$SC_REMOTE") || rc=$?
   if [ "$rc" = 2 ]; then
     warn "バックアップ先 $SC_REMOTE_NAME につながらないため、PC 名 $host が別の端末と重なっていないか確かめられませんでした"
     return 0
   fi
-  owner=$(reg_owner "$host")
+  owner=$(cd "$SC_IREPO" && reg_owner "$host")
   if [ -n "$owner" ] && [ "$owner" != "$me" ]; then
     die "PC 名 $host は別の端末が使っています。同じ PC 名を複数の端末で使うことはできません。
   この端末の名前を変えてから、もう一度実行してください:
-    git config --global satchel.host $(reg_free_name "$host" "$me")"
+    git config --global satchel.host $(cd "$SC_IREPO" && reg_free_name "$host" "$me")"
   fi
   [ "$owner" != "$me" ] || { SC_HOST_CONFIRMED=1; return 0; }
   [ "$reg" = 1 ] || return 0
   rc=0
-  reg_register "$SC_REMOTE" "$host" "$me" || rc=$?
+  (cd "$SC_IREPO" && reg_register "$SC_REMOTE" "$host" "$me") || rc=$?
   case $rc in
     0) SC_HOST_CONFIRMED=1; log "PC 名 $host をこの端末の名前としてバックアップ先 $SC_REMOTE_NAME に登録しました" ;;
     3) die "PC 名 $host はたった今、別の端末が登録しました。git config --global satchel.host <別の名前> で変えてから、もう一度実行してください" ;;
@@ -182,28 +193,36 @@ raw_commit() {
   } | git hash-object -t commit -w --stdin
 }
 
-ensure_merge_driver() {
-  if [ "$(git config --get merge.satchel-take-theirs.driver || true)" != "cp -f %B %A" ]; then
-    git config merge.satchel-take-theirs.name "Always take theirs (satchel bundle)"
-    git config merge.satchel-take-theirs.driver "cp -f %B %A"
+# 内部リポジトリを用意する (無ければ空で作る。satchel ブランチは git satchel init で作る)
+sc_ensure_irepo() {
+  if [ ! -d "$SC_IREPO/.git" ]; then
+    mkdir -p "$SC_STATE_DIR"
+    git init -q "$SC_IREPO"
+    ig symbolic-ref HEAD "refs/heads/$SC_BRANCH"
   fi
+  # bundle は常に相手側を採る。マージ用の設定は内部リポジトリにだけ置く
+  if [ "$(ig config --get merge.satchel-take-theirs.driver || true)" != "cp -f %B %A" ]; then
+    ig config merge.satchel-take-theirs.name "Always take theirs (satchel bundle)"
+    ig config merge.satchel-take-theirs.driver "cp -f %B %A"
+  fi
+  # Windows: hosts/ の入れ子で 260 文字を超えるパスになることがあるため、内部リポジトリでだけ長いパスを許可
+  if is_windows && [ "$(ig config --get core.longpaths || true)" != true ]; then ig config core.longpaths true; fi
+  # コミットの作者は本リポジトリと同じにする
+  local n e
+  n=$(git config --get user.name || echo satchel); e=$(git config --get user.email || echo satchel@localhost)
+  [ "$(ig config --get user.name || true)" = "$n" ] || ig config user.name "$n"
+  [ "$(ig config --get user.email || true)" = "$e" ] || ig config user.email "$e"
 }
-
-# satchel ブランチをチェックアウトしている worktree のパス (無ければ空)
-find_worktree() {
-  git worktree list --porcelain | awk -v want="branch refs/heads/$SC_BRANCH" '
-    /^worktree / { wt = substr($0, 10) }
-    $0 == want   { print wt; exit }'
+sc_irepo_ready() {
+  [ -d "$SC_IREPO/.git" ] && ig rev-parse -q --verify "refs/heads/$SC_BRANCH" >/dev/null 2>&1 &&
+    [ "$(ig symbolic-ref -q HEAD || true)" = "refs/heads/$SC_BRANCH" ]
 }
-
 require_worktree() {
-  SC_WT=$(find_worktree)
-  [ -n "$SC_WT" ] || die "$SC_BRANCH の worktree がありません。先に git satchel init を実行してください"
-  [ -d "$SC_WT" ] || die "worktree $SC_WT が見つかりません (git worktree prune 後に init し直してください)"
-  if [ -n "$(git -C "$SC_WT" status --porcelain)" ]; then
-    die "$SC_WT に未コミットの変更があります。git -C \"$SC_WT\" status で確認してください"
+  sc_irepo_ready || die "このリポジトリではまだ git satchel を使う用意がありません。先に git satchel init を実行してください"
+  sc_ensure_irepo
+  if [ -n "$(ig status --porcelain)" ]; then
+    die "内部リポジトリ $SC_IREPO に未コミットの変更があります。git -C \"$SC_IREPO\" status で確認してください"
   fi
-  ensure_merge_driver
 }
 
 # ---- スタッシュ一覧 (古い順) ----------------------------------------------------
@@ -223,8 +242,8 @@ read_list() { # $1 = ファイル
 read_list_at() { # $1 = commit-ish
   local tmp
   tmp=$(mktemp)
-  if git cat-file -e "$1:$SC_LIST_FILE" 2>/dev/null; then
-    git cat-file blob "$1:$SC_LIST_FILE" >"$tmp"
+  if ig cat-file -e "$1:$SC_LIST_FILE" 2>/dev/null; then
+    ig cat-file blob "$1:$SC_LIST_FILE" >"$tmp"
   fi
   read_list "$tmp"
   rm -f "$tmp"
@@ -345,7 +364,7 @@ make_bundle() { # $1 = 出力ファイル
   local -a base
   case "$SC_BASE_EXCLUDE" in
     all) base=("--exclude=$SC_REF_NS/*" --exclude=refs/stash --all) ;;
-    *)   base=("--exclude=$SC_RESTORED_NS/*" --remotes) ;;
+    *)   base=(--remotes) ;;
   esac
   if git bundle create -q "$tmp" "$SC_EXPORT_REF" --not "${base[@]}" 2>/dev/null; then
     mv -f "$tmp" "$out"
@@ -400,7 +419,7 @@ write_state() { # $1 = コミットメッセージ, 標準入力 = ID (古い順
 
 remote_branch_exists() { # 0: ある, 1: 無い, 2: 接続不可
   local out
-  if ! out=$(git ls-remote --heads "$SC_REMOTE" "refs/heads/$SC_BRANCH" 2>/dev/null); then
+  if ! out=$(ig ls-remote --heads "$SC_REMOTE" "refs/heads/$SC_BRANCH" 2>/dev/null); then
     return 2
   fi
   [ -n "$out" ]
@@ -410,7 +429,7 @@ fetch_remote_branch() { # 成功時 0, リモートに無い/接続不可なら 
   local rc=0
   remote_branch_exists || rc=$?
   case $rc in
-    0) git fetch -q --no-tags --no-recurse-submodules "$SC_REMOTE" "+refs/heads/$SC_BRANCH:$SC_REMOTE_REF" ;;
+    0) ig fetch -q --no-tags --no-recurse-submodules "$SC_REMOTE" "+refs/heads/$SC_BRANCH:$SC_REMOTE_REF" ;;
     1) log "バックアップ先 $SC_REMOTE_NAME に $SC_BRANCH はまだありません"; return 1 ;;
     *) warn "バックアップ先 $SC_REMOTE_NAME ($SC_REMOTE) に接続できません。ローカルだけで処理します"; return 1 ;;
   esac
@@ -506,7 +525,17 @@ merge_lists() {
 # 1. ローカルのスタッシュ一覧を satchel ブランチにコミット
 # 2. リモートの satchel ブランチを取り込み、3-way マージ (stash.gitconfig は union, bundle は satchel-take-theirs)
 # 3. マージ後の一覧からスタッシュチェーンを 1 から再構成し、refs/stash を上書き
+# git satchel pull = fetch + merge
 do_sync() {
+  require_worktree
+  mkdir -p "$SC_STATE_DIR"
+  fetch_remote_branch || true
+  do_merge
+}
+
+# 追跡ブランチ (前回 fetch したもの) を satchel ブランチにマージし、統合した一覧で stash 一覧を作り直す。
+# ネットワークにはつながない
+do_merge() {
   require_worktree
   mkdir -p "$SC_STATE_DIR"
 
@@ -514,34 +543,33 @@ do_sync() {
   local_ids=$(local_stash_list)
   printf '%s\n' "$local_ids" | write_state "stash: $(host_label) のスタッシュ一覧 ($(now))"
 
-  if fetch_remote_branch; then
-    if ! git merge-base --is-ancestor "$SC_REMOTE_REF" "refs/heads/$SC_BRANCH" 2>/dev/null; then
-      # リモート側 bundle のオブジェクトを先に取り込む (マージで bundle が相手側に置き換わる前に)
-      local rb
-      rb=$(mktemp "$SC_STATE_DIR/remote-bundle.XXXXXX")
-      if git cat-file -e "$SC_REMOTE_REF:$SC_BUNDLE_FILE" 2>/dev/null; then
-        git cat-file blob "$SC_REMOTE_REF:$SC_BUNDLE_FILE" >"$rb"
-        fetch_bundle "$rb"
-      fi
-      rm -f "$rb"
-
-      # 一覧は 3-way の集合として統合する (git の union マージだけだと、隣り合う行の削除が復活することがある)
-      local base_ref ours theirs base_list
-      base_ref=$(git merge-base "refs/heads/$SC_BRANCH" "$SC_REMOTE_REF" 2>/dev/null || true)
-      ours=$(read_list_at "refs/heads/$SC_BRANCH")
-      theirs=$(read_list_at "$SC_REMOTE_REF")
-      base_list=""
-      [ -z "$base_ref" ] || base_list=$(read_list_at "$base_ref")
-      SC_MERGED_LIST=$(merge_lists "$base_list" "$ours" "$theirs")
-
-      local -a opts=(--no-edit -q)
-      git -C "$SC_WT" merge-base HEAD "$SC_REMOTE_REF" >/dev/null 2>&1 || opts+=(--allow-unrelated-histories)
-      if ! git -C "$SC_WT" merge "${opts[@]}" -m "sync: $SC_REMOTE_NAME/$SC_BRANCH をマージ ($(host_label))" "$SC_REMOTE_REF"; then
-        git -C "$SC_WT" merge --abort 2>/dev/null || true
-        die "satchel ブランチのマージに失敗しました"
-      fi
-      log "リモートの $SC_BRANCH をマージしました"
+  if ig rev-parse -q --verify "$SC_REMOTE_REF" >/dev/null &&
+     ! ig merge-base --is-ancestor "$SC_REMOTE_REF" "refs/heads/$SC_BRANCH" 2>/dev/null; then
+    # リモート側 bundle のオブジェクトを先に本リポジトリへ取り込む (マージで bundle が相手側に置き換わる前に)
+    local rb
+    rb=$(mktemp "$SC_STATE_DIR/remote-bundle.XXXXXX")
+    if ig cat-file -e "$SC_REMOTE_REF:$SC_BUNDLE_FILE" 2>/dev/null; then
+      ig cat-file blob "$SC_REMOTE_REF:$SC_BUNDLE_FILE" >"$rb"
+      fetch_bundle "$rb"
     fi
+    rm -f "$rb"
+
+    # 一覧は 3-way の集合として統合する (git の union マージだけだと、隣り合う行の削除が復活することがある)
+    local base_ref ours theirs base_list
+    base_ref=$(ig merge-base "refs/heads/$SC_BRANCH" "$SC_REMOTE_REF" 2>/dev/null || true)
+    ours=$(read_list_at "refs/heads/$SC_BRANCH")
+    theirs=$(read_list_at "$SC_REMOTE_REF")
+    base_list=""
+    [ -z "$base_ref" ] || base_list=$(read_list_at "$base_ref")
+    SC_MERGED_LIST=$(merge_lists "$base_list" "$ours" "$theirs")
+
+    local -a opts=(--no-edit -q)
+    ig merge-base HEAD "$SC_REMOTE_REF" >/dev/null 2>&1 || opts+=(--allow-unrelated-histories)
+    if ! ig merge "${opts[@]}" -m "merge: $SC_REMOTE_NAME/$SC_BRANCH をマージ ($(host_label))" "$SC_REMOTE_REF"; then
+      ig merge --abort 2>/dev/null || true
+      die "satchel ブランチのマージに失敗しました"
+    fi
+    log "バックアップ先 $SC_REMOTE_NAME の $SC_BRANCH をマージしました"
   fi
 
   if [ -n "${SC_MERGED_LIST+x}" ]; then
@@ -558,7 +586,7 @@ do_sync() {
 
   printf '%s\n' "$merged" | restore_stash
   # マージ後の一覧で bundle を作り直す (自分側にしか無いスタッシュも含めるため)
-  printf '%s\n' "$merged" | write_state "sync: 一覧を再構成 ($(host_label), $(now))"
+  printf '%s\n' "$merged" | write_state "merge: 一覧を再構成 ($(host_label), $(now))"
   git update-ref -d "$SC_IMPORT_REF" 2>/dev/null || true
 }
 
@@ -569,7 +597,8 @@ do_push() {
   local try
   require_worktree
   for try in 1 2 3; do
-    if git -C "$SC_WT" push -q "$SC_REMOTE" "refs/heads/$SC_BRANCH:refs/heads/$SC_BRANCH" 2>"$SC_STATE_DIR/push-error.log"; then
+    if ig push -q "$SC_REMOTE" "refs/heads/$SC_BRANCH:refs/heads/$SC_BRANCH" 2>"$SC_STATE_DIR/push-error.log"; then
+      ig update-ref "$SC_REMOTE_REF" "refs/heads/$SC_BRANCH"   # URL へ push したので、追跡ブランチは自分で進める
       log "バックアップ先 $SC_REMOTE_NAME の $SC_BRANCH にプッシュしました"
       return 0
     fi

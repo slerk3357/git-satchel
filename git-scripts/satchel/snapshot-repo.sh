@@ -19,13 +19,12 @@ cfg=$out/snapshot.gitconfig
 plist=$(mktemp "$SC_STATE_DIR/parents.XXXXXX")
 trap 'rm -f "$plist"' EXIT
 
-published=("--exclude=$SC_RESTORED_NS/*" --remotes)
+published=(--remotes)   # 取り込んだもの (refs/satchel/imported) は含めない
 unpushed_count() { git rev-list --count "$1" --not "${published[@]}"; }
 
 # ---- ブランチ (未プッシュ・未 publish) -------------------------------------------
 while IFS=$'\t' read -r ref sha upstream; do
   name=${ref#refs/heads/}
-  case "$name" in "$SC_BRANCH") continue ;; esac
   n=$(unpushed_count "$sha")
   git config -f "$cfg" "branch.$name.commit" "$sha"
   git config -f "$cfg" "branch.$name.unpushed" "$n"
@@ -49,7 +48,6 @@ fi
 
 # ---- worktree ごとの未コミットの変更と submodule ------------------------------------
 [ "$mode" = gitdir-only ] || while IFS=$'\t' read -r wt_path wt_head wt_branch; do
-  [ "$wt_branch" = "refs/heads/$SC_BRANCH" ] && continue
   [ -d "$wt_path" ] || { warn "worktree $wt_path が見つからないため省略します"; continue; }
   # submodule では worktree list が .git/modules/... を返すので、実際の作業ツリーに直す
   wt_path=$(git -C "$wt_path" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$wt_path")
