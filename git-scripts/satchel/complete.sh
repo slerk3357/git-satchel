@@ -64,7 +64,7 @@ case "$sub" in
   backup)
     case "$cur" in -*) out --no-snapshot --no-push -r --backup-remote --help ;;
       *) [ "$(positional_count)" -ge 1 ] || out $(remote_names) ;; esac ;;
-  fetch | sync)
+  fetch)
     case "$cur" in -*) out -r --backup-remote --help ;;
       *) [ "$(positional_count)" -ge 1 ] || out $(remote_names) ;; esac ;;
   merge | pull)

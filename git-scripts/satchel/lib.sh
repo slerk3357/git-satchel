@@ -68,7 +68,7 @@ sc_norm_url() {
   u=${u#*@}; u=${u%/}; u=${u%.git}
   printf '%s\n' "$u" | tr 'A-Z' 'a-z'
 }
-# バックアップ先を使うコマンド (init / sync / backup / restore) の最初に呼ぶ
+# バックアップ先を使うコマンド (init / fetch / pull / backup / merge) の最初に呼ぶ
 sc_check_remote() {
   local origin_url
   origin_url=$(git config --get remote.origin.url 2>/dev/null || true)

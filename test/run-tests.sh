@@ -48,6 +48,7 @@ check "取り出し元の origin がバックアップ先 backup になる" [ "$
 check "git satchel remote -v に backup が既定として出る" bash -c 'git satchel remote -v | grep -q "^backup	.*(既定)"'
 check "git satchel が使える" bash -c 'git satchel help | grep -q "git satchel"'
 check "知らないサブコマンドはエラーになる" bash -c '! git satchel nope 2>/dev/null'
+check "sync はなくした (pull を使う)" bash -c '! git satchel sync 2>/dev/null'
 check "短縮形 git backup が登録される" [ "$(git config --global alias.backup)" = '!git satchel backup' ]
 check "自分で決めた git sync は上書きしない" [ "$(git config --global alias.sync)" = '!echo my-own-sync' ]
 check "install 時に satchel.host を固定する" [ -n "$(git config --global satchel.host)" ]
@@ -184,7 +185,7 @@ HOSTNAME=machineA git satchel backup >/dev/null
 names=$(git stash list --format=%s | sed 's/^On [^:]*: //' | sort | paste -sd'|' -)
 check "A: drop が反映され、両方の追加が残る ($names)" [ "$names" = "$(printf '%s\n' 'A の新しい作業' 'B の作業' | sort | paste -sd'|' -)" ]
 cd "$WORK/B"
-HOSTNAME=machineB git satchel sync >/dev/null
+HOSTNAME=machineB git satchel pull >/dev/null
 [ "$(stashes "$WORK/B")" = "$(stashes "$WORK/A")" ] || { echo "--- B:"; git -C "$WORK/B" stash list --format='%H %ct %s'; echo "--- A:"; git -C "$WORK/A" stash list --format='%H %ct %s'; } >&2
 check "B も同じ一覧になる" [ "$(stashes "$WORK/B")" = "$(stashes "$WORK/A")" ]
 check "置き換え前の一覧を保険の ref に残している" git rev-parse -q --verify refs/satchel/previous-stashes
@@ -197,7 +198,7 @@ b_tip=$(git -C .git/satchel/repo rev-parse satchel-main)
 HOSTNAME=machineB bash -c 'source "$1/lib.sh"; do_push' _ "$TOOL" >"$WORK/out" 2>&1 || { cat "$WORK/out" >&2; fail "先に更新されたバックアップ先に push し直せない"; }
 check "push が断られたら取り込み直して push し直す" grep -q '取り込み直してからプッシュし直します' "$WORK/out"
 check "A の更新も B の更新もバックアップ先に入る" bash -c 'git -C "$1" merge-base --is-ancestor "$2" satchel-main && git -C "$1" merge-base --is-ancestor "$3" satchel-main' _ "$WORK/backup.git" "$a_tip" "$b_tip"
-check "取り込み直した B のスタッシュ一覧も A と同じ" bash -c 'cd "$1" && HOSTNAME=machineA git satchel sync >/dev/null 2>&1; [ "$(git -C "$1" stash list --format=%s)" = "$(git -C "$2" stash list --format=%s)" ]' _ "$WORK/A" "$WORK/B"
+check "取り込み直した B のスタッシュ一覧も A と同じ" bash -c 'cd "$1" && HOSTNAME=machineA git satchel pull >/dev/null 2>&1; [ "$(git -C "$1" stash list --format=%s)" = "$(git -C "$2" stash list --format=%s)" ]' _ "$WORK/A" "$WORK/B"
 git stash drop -q 'stash@{0}'
 HOSTNAME=machineB git satchel backup >/dev/null 2>&1
 (cd "$WORK/A" && rm -f race.txt && HOSTNAME=machineA git satchel backup >/dev/null 2>&1)
@@ -209,12 +210,12 @@ git config satchel.baseExclude all
 git switch -q -c only-local && git commit -q --allow-empty -m "only-local" && echo x >>b.txt && git stash push -qm "all モード" -- b.txt
 HOSTNAME=machineA git satchel backup --no-snapshot >/dev/null
 cd "$WORK/B"
-if HOSTNAME=machineB git satchel sync >/dev/null 2>"$WORK/err"; then fail "baseExclude=all で前提が無いのに成功した"; fi
+if HOSTNAME=machineB git satchel pull >/dev/null 2>"$WORK/err"; then fail "baseExclude=all で前提が無いのに成功した"; fi
 check "baseExclude=all だと B で分かりやすく止まる" grep -q 'bundle を取り込めません' "$WORK/err"
 check "止まった B の satchel-main 作業ツリーは汚れていない" bash -c '[ -z "$(git -C .git/satchel/repo status --porcelain)" ]'
 git -C "$WORK/A" config --unset satchel.baseExclude
 (cd "$WORK/A" && HOSTNAME=machineA git satchel backup >/dev/null)
-HOSTNAME=machineB git satchel sync >/dev/null
+HOSTNAME=machineB git satchel pull >/dev/null
 [ "$(stashes "$WORK/B")" = "$(stashes "$WORK/A")" ] || { echo "--- B:"; stashes "$WORK/B"; echo "--- A:"; stashes "$WORK/A"; } >&2
 check "既定 (remotes) に戻すと届く" [ "$(stashes "$WORK/B")" = "$(stashes "$WORK/A")" ]
 
@@ -361,7 +362,7 @@ cd "$WORK/A/lib"
 HOSTNAME=machineA git satchel backup >/dev/null 2>"$WORK/err" || { cat "$WORK/err" >&2; fail "submodule の中から backup できない"; }
 check "submodule の中で実行すると親のリポジトリが対象になる" grep -q "親のリポジトリ" "$WORK/err"
 cd "$WORK/A/lib/deep"
-check "入れ子の submodule の中からでも同じ" bash -c 'HOSTNAME=machineA git satchel sync 2>&1 >/dev/null | grep -q "親のリポジトリ"'
+check "入れ子の submodule の中からでも同じ" bash -c 'HOSTNAME=machineA git satchel pull 2>&1 >/dev/null | grep -q "親のリポジトリ"'
 cd "$WORK/A wt2"
 git submodule update -q --init --recursive 2>/dev/null
 cd "$WORK/A wt2/lib/deep"
@@ -385,9 +386,9 @@ if SATCHEL_DEVICE_ID=other-device HOSTNAME=machineA git satchel backup >/dev/nul
 check "別の端末が同じ PC 名を使うとエラーになる" grep -q '別の端末が使っています' "$WORK/err"
 check "空いている名前を案内する" grep -q 'git config --global satchel.host machineA-2' "$WORK/err"
 check "そのときは何も push しない" [ "$(git -C "$WORK/backup.git" rev-parse satchel-main)" = "$n" ]
-check "sync でも調べる" bash -c 'SATCHEL_DEVICE_ID=other-device HOSTNAME=machineA git satchel sync 2>&1 | grep -q "別の端末が使っています"'
+check "pull でも調べる" bash -c 'SATCHEL_DEVICE_ID=other-device HOSTNAME=machineA git satchel pull 2>&1 | grep -q "別の端末が使っています"'
 check "名前を変えれば使える" bash -c 'SATCHEL_DEVICE_ID=other-device HOSTNAME=machineA-2 git satchel backup >/dev/null 2>&1'
-check "変えた名前は別の端末のものとして登録される" bash -c '! HOSTNAME=machineA-2 git satchel sync >/dev/null 2>&1'
+check "変えた名前は別の端末のものとして登録される" bash -c '! HOSTNAME=machineA-2 git satchel pull >/dev/null 2>&1'
 git config --global satchel.host machineA
 SATCHEL_DEVICE_ID=third-device bash "$WORK/toolsrc/install.sh" >"$WORK/install.log" 2>&1
 check "install では重ならない名前を選んで設定する" [ "$(git config --global satchel.host)" = machineA-3 ]
@@ -508,8 +509,8 @@ check "今の名前は解放できない" bash -c '! git satchel host release ma
 check "ほかの端末の名前は解放できない" bash -c '! git satchel host release machineA-2 2>/dev/null'
 git satchel host release machineR >/dev/null
 check "古い名前を解放すると登録簿から消える" [ -z "$(regid machineR)" ]
-check "解放した名前は別の端末が使える" bash -c 'SATCHEL_DEVICE_ID=other-device git -c satchel.host=machineR satchel sync >/dev/null 2>&1'
-check "解放する前なら別の端末は使えない" bash -c '! SATCHEL_DEVICE_ID=other-device git -c satchel.host=machineS satchel sync >/dev/null 2>&1'
+check "解放した名前は別の端末が使える" bash -c 'SATCHEL_DEVICE_ID=other-device git -c satchel.host=machineR satchel pull >/dev/null 2>&1'
+check "解放する前なら別の端末は使えない" bash -c '! SATCHEL_DEVICE_ID=other-device git -c satchel.host=machineS satchel pull >/dev/null 2>&1'
 
 echo "== 18. 入力補完"
 cd "$WORK/A/lib"

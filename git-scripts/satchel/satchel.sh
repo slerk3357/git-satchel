@@ -55,7 +55,6 @@ cmd=${1:-help}
 [ $# -eq 0 ] || shift
 case "$cmd" in
   init | backup | fetch | merge | pull | branch | prune | deinit) goto_top; exec bash "$dir/$cmd.sh" "$@" ;;
-  sync) goto_top; exec bash "$dir/pull.sh" "$@" ;;   # 以前の名前
   remote) exec bash "$dir/remote.sh" "$@" ;;
   host) goto_top; exec bash "$dir/host.sh" "$@" ;;
   config) exec bash "$dir/config.sh" "$@" ;;   # 今いる場所を見るので、移らない

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # git satchel backup [<バックアップ先>] [--no-snapshot] [--no-push]
 #   バックアップ先: その回だけ使うバックアップ先の名前 (-r / --backup-remote でも同じ)。省略時は init で決めたもの
-#   1. sync (スタッシュ一覧を他の環境と統合)
+#   1. pull (スタッシュ一覧を他の環境と統合)
 #   2. この環境の状態を satchel ブランチの hosts/<PC名>/clones/<clone名>/ に書き出す
 #      (同じ PC に同じリモートの clone が複数あれば、clone ごとに並べる。clone 名は main の worktree のフォルダ名)
 #      未プッシュのコミット・未 publish のブランチ・各 worktree の未コミットの変更 (ステージ済み・未ステージ・未追跡)

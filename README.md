@@ -124,7 +124,7 @@ git の `fetch`・`merge`・`pull`・`branch -r` と同じ分け方です。`<�
 | `git satchel help` | | 使い方を表示 |
 
 - **push の前の取り込み:** バックアップ先に push する操作 (`backup`・`prune`・PC 名の登録) は、いつも先に pull してから push します。そのあとで別の端末が先に push していて断られたときは、自動でもう一度 pull してから push し直します。
-- **短縮形:** `git backup` は `git satchel backup`、`git sync` は `git satchel pull` の短縮形で、同じ引数・オプションをすべてそのまま受け取ります (例: `git backup work --no-push`)。`git satchel sync` も `git satchel pull` と同じです。
+- **短縮形:** `git backup` は `git satchel backup`、`git sync` は `git satchel pull` の短縮形で、同じ引数・オプションをすべてそのまま受け取ります (例: `git backup work --no-push`)。
 - **対象のリポジトリ:** カレントディレクトリから自動で決まります。worktree の中ならそのリポジトリを、submodule の中なら親のリポジトリ (いちばん外側) を対象にします。submodule は親と一緒に保存されるためです。
 
 ### 本リポジトリに作るもの
@@ -306,7 +306,7 @@ git satchel deinit       # このリポジトリから git-satchel の記録を�
 bash test/run-tests.sh
 ```
 
-一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、239 項目 (Git 2.51 以降では git stash export との比べ合わせを足して 242 項目) を確かめます (実際のリポジトリやネットワークには触れません)。
+一時ディレクトリに本リポジトリ・submodule 2 段・バックアップ用リポジトリ・PC 4 台分の clone を作り、install.sh も一時的な HOME で試して、240 項目 (Git 2.51 以降では git stash export との比べ合わせを足して 243 項目) を確かめます (実際のリポジトリやネットワークには触れません)。
 
 ## まだ試せていないこと
 
